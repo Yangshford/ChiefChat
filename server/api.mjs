@@ -56,12 +56,12 @@ export function gateway({dir='./data',url='',origins=[],quota=2048}={}) {
   const uploads=new Set()
   const pace=new Map()
   const auth=req=>store.one('SELECT id FROM users WHERE digest=?',hash((req.headers.authorization||'').replace(/^Bearer /,'')))?.id
-  function wait(uid,res) {
+  function wait(uid,res,ms) {
     return new Promise(resolve=>{
       const finish=()=>{
         clearTimeout(t); events.off('user:'+uid,finish); res.off('close',finish); resolve()
       }
-      const t=setTimeout(finish,20000)
+      const t=setTimeout(finish,ms)
       events.once('user:'+uid,finish)
       res.once('close',finish)
     })
@@ -91,9 +91,12 @@ export function gateway({dir='./data',url='',origins=[],quota=2048}={}) {
       check(uid && req.headers.authorization?.startsWith('Bearer '),'接入码无效或已撤销',401)
       if(req.method==='GET' && path==='/v1/sync'){
         const since=Number(q.get('since')??-1)
-        if(since===store.account(uid).revision) {
+        const deadline=Date.now()+20000
+        // A late AMQP notice may describe a revision the caller already saw.
+        // Re-read durable state before ending the poll, with one fixed deadline.
+        while(since===store.account(uid).revision && Date.now()<deadline) {
           check(events.listenerCount('user:'+uid)<12,'同时连接数过多',429)
-          await wait(uid,res)
+          await wait(uid,res,deadline-Date.now())
           if(res.destroyed) return
           check(auth(req)===uid,'接入码已失效',401)
         }

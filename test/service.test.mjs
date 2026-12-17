@@ -147,3 +147,18 @@ test('page boundaries and per-account read cursors',async t=>{
   await call('B',ctl,{action:'read',seq:items.at(-1).seq})
   assert.equal((await call('B','sync')).rooms[0].unread,0)
 })
+
+test('a delayed notification for an already observed revision does not end the next poll',async t=>{
+  const {app,call,msg:path}=await bench(t)
+  const rev=(await call('B','sync')).rev
+  const waiting=call('B','sync?since='+rev)
+  await sleep(100)
+  // Simulate replay after a lost publisher confirmation.
+  app.store.run('INSERT INTO outbox(uid,rev) VALUES(?,?)','B',rev)
+  await app.queue.tick()
+  await sleep(60)
+  await call('A',path,msg('next revision'))
+  const update=await waiting
+  assert.ok(update.rev>rev)
+  assert.equal(update.rooms[0].preview.body,'next revision')
+})
