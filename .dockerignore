@@ -1,0 +1,13 @@
+*
+!server/
+!server/*.mjs
+!package.json
+!package-lock.json
+!Dockerfile
+!deploy/
+!deploy/backup.mjs
+
+deploy/tls/
+.env
+**/*.pem
+**/*.key

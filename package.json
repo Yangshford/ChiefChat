@@ -1,0 +1,22 @@
+{
+  "name": "chiefchat",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.10"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node server/main.mjs",
+    "admin": "node server/admin.mjs",
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
+    "pack": "npm run build && npm pack ./plugin --pack-destination dist"
+  },
+  "dependencies": {
+    "amqplib": "0.10.9"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

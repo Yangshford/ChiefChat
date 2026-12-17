@@ -1,0 +1,57 @@
+name: chiefchat
+services:
+  broker:
+    image: rabbitmq:4-alpine
+    hostname: chiefchat-broker
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: chiefchat
+      RABBITMQ_DEFAULT_PASS: ${MQ_PASSWORD:?run sh deploy/init.sh first}
+    volumes:
+      - broker:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD","rabbitmq-diagnostics","-q","ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+  api:
+    build: .
+    restart: unless-stopped
+    init: true
+    depends_on:
+      broker:
+        condition: service_healthy
+    environment:
+      AMQP_URL: amqp://chiefchat:${MQ_PASSWORD}@broker:5672
+      QUOTA_MIB: ${QUOTA_MIB:-2048}
+      DSH_ORIGINS: ${DSH_ORIGINS:-}
+    volumes:
+      - data:/data
+    ports:
+      - "127.0.0.1:${API_PORT:-8787}:8787"
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:8787/health').then(r=>{if(!r.ok)process.exit(1)})"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  https:
+    profiles: ["tls"]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./deploy/tls:/certs:ro
+      - caddy:/data
+volumes:
+  data:
+  broker:
+  caddy:

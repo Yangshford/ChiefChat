@@ -1,0 +1,11 @@
+{
+  auto_https disable_redirects
+  admin off
+}
+:443 {
+  tls /certs/fullchain.pem /certs/privkey.pem
+  request_body {
+    max_size 13MB
+  }
+  reverse_proxy api:8787
+}

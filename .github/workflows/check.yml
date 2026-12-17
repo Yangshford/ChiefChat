@@ -1,0 +1,20 @@
+name: integration
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  service:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci && npm run pack && git diff --exit-code -- plugin/client.js
+      - run: sh deploy/init.sh && docker compose up -d --build --wait --wait-timeout 180
+      - run: curl -fsS http://127.0.0.1:8787/health
+      - run: docker compose exec -T api node server/admin.mjs list
+      - run: docker compose exec -T api node --input-type=module -e "import amqp from 'amqplib';const c=await amqp.connect(process.env.AMQP_URL);await c.close()"
+      - run: npm test
+      - if: always()
+        run: docker compose down
