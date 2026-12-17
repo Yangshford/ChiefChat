@@ -11,10 +11,18 @@ jobs:
         with:
           node-version: 24
       - run: npm ci && npm run pack && git diff --exit-code -- plugin/client.js
-      - run: sh deploy/init.sh && docker compose up -d --build --wait --wait-timeout 180
+      - run: |
+          sh deploy/init.sh
+          mkdir -p deploy/tls
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' -keyout deploy/tls/privkey.pem -out deploy/tls/fullchain.pem 2>/dev/null
+          docker compose --profile tls up -d --build --wait --wait-timeout 180
       - run: curl -fsS http://127.0.0.1:8787/health
       - run: docker compose exec -T api node server/admin.mjs list
       - run: docker compose exec -T api node --input-type=module -e "import amqp from 'amqplib';const c=await amqp.connect(process.env.AMQP_URL);await c.close()"
+      - run: |
+          curl -fsS --retry 5 --retry-all-errors --cacert deploy/tls/fullchain.pem https://localhost/health
+          NODE_EXTRA_CA_CERTS=deploy/tls/fullchain.pem node test/compose-smoke.mjs
+          docker compose exec -T api node backup.mjs
       - run: npm test
       - if: always()
-        run: docker compose down
+        run: docker compose --profile tls down
