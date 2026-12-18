@@ -11,7 +11,8 @@
     "start": "node server/main.mjs",
     "admin": "node server/admin.mjs",
     "test": "node --test --test-concurrency=1 test/*.test.mjs",
-    "pack": "npm run build && npm pack ./plugin --pack-destination dist"
+    "pack": "npm run build && npm pack ./plugin --pack-destination dist",
+    "pack:standalone": "npm run build && node standalone/pack.mjs"
   },
   "dependencies": {
     "amqplib": "0.10.9"

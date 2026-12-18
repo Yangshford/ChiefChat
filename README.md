@@ -1,5 +1,7 @@
 # ChiefChat · 团队通讯
 
+> 此开发分支正在验证[单插件替代 Native](docs/standalone.md)。当前日常使用请只安装 [DS Bot Native 0.5.7](https://github.com/Yangshford/DS-Bot-Native/releases/tag/v0.5.7)。下面是 ChiefChat 0.2.4 原有通讯版的用法。
+
 一个独立的 DSH 插件和自托管消息服务。每位同事只有一个联系人，消息标注「本人」或「Chief 代答」。单聊与群聊分列，点击右上角 × 回到 DSH 原会话。无需安装 DS Bot，不修改其配置或私人 Bot 权限。
 
 **插件 0.2.4 · 消息服务 0.1.0** · [下载离线插件](https://github.com/Yangshford/ChiefChat/releases/download/v0.2.4/yangyuchen-chiefchat-0.2.4.tgz) · [创建自己的数字分身-初始化](docs/initialization.md) · [部署与备份](docs/deploy.md) · [接口与权限](docs/protocol.md)
