@@ -26,3 +26,18 @@ test('a Markdown file points to its decoded destination, never its misleading la
 test('malformed archives fail before rendering',async()=>{
   for(const length of [0,24,1024,65540])await assert.rejects(sheetPreview(new Uint8Array(length)))
 })
+
+test('local image destinations are opt-in, decoded once, and never taken from examples or network URLs', () => {
+  const text = [
+    '周报 ![周报预览](</tmp/周报 (1).png> "预览") ![图](./%E5%9B%BE.jpg?v=1)',
+    '![远程](https://example.org/img.jpg) ![网络](//server/p.png) ![目录](%2F%2Fhost/x.png)',
+    '![脚本](javascript:a.png) ![无效](%xy.png) ![矢量](./demo.svg)',
+    '\x60![代码](./example.png)\x60', '~~~', '![示例](/tmp/code.png)', '~~~',
+  ].join('\n')
+  assert.deepEqual(fileReferences(text), [])
+  const images = fileReferences(text, { images: true })
+  assert.deepEqual(images.map(f => [f.kind, f.alt, f.path]), [
+    ['image', '周报预览', '/tmp/周报 (1).png'], ['image', '图', './图.jpg'],
+  ])
+  assert.equal(text.slice(images[0].start, images[0].end), '![周报预览](</tmp/周报 (1).png> "预览")')
+})

@@ -61,6 +61,19 @@ window.__ModuleLoader__.load({id,factory(require){
       })}
     </div>
   }
+  // Rooms live on the team server. Jump to them without creating model sessions
+  // or writing conversation content into the user's DSH session history.
+  function TeamIndex(){
+    const {data,room}=useChat()
+    const active=useSyncExternalStore(ctx.layout.panelInfo.subscribe,ctx.layout.panelInfo.getSnapshot).activePanelId===panel
+    if(!data?.rooms.length)return null
+    return <details className="cc cc-index">
+      <summary>团队会话 · {data.rooms.length}</summary>
+      {data.rooms.map(r=><button key={r.id} className="cc-row" aria-current={active&&room===r.id?'page':undefined}
+        onClick={()=>show({room:r.id})}><Icon i={r.grouped?'group':'chat'}/>
+        <span className="cc-space">{title(data,r)}</span>{r.unread>0&&<span className="cc-count">{r.unread}</span>}</button>)}
+    </details>
+  }
   function Layer({wide,children}){
     const anchor=useRef(null)
     const [column,setColumn]=useState(null)
@@ -74,7 +87,7 @@ window.__ModuleLoader__.load({id,factory(require){
       obs.observe(box,{childList:true,subtree:true})
       return ()=>obs.disconnect()
     },[wide])
-    return <><span ref={anchor} style={{display:'contents'}}>{children}</span>{wide&&column&&createPortal(<Sidebar/>,column)}</>
+    return <><span ref={anchor} style={{display:'contents'}}>{children}</span>{wide&&column&&createPortal(<><Sidebar/><TeamIndex/></>,column)}</>
   }
   function Login(){
     const {connecting}=useChat()
@@ -159,7 +172,7 @@ window.__ModuleLoader__.load({id,factory(require){
         <button className="cc-outline" onClick={()=>put(answer)}>放入外发草稿</button><small>请核对内容，发送后对方会看到本人身份。</small></>}
     </div>
   }
-  const attachment=m=>api('files/'+m.seq,null,true)
+  const attachment=(m,signal)=>api('files/'+m.seq,null,true,signal)
   const MessageFiles=fileUI(React,Icon,Tool,{
     attachment,size,
     download:m=>run(async()=>{

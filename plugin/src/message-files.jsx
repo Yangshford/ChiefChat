@@ -6,6 +6,41 @@ const textFile=/^(?:mdx?|markdown|txt|csv|tsv|log|jsonl?|ya?ml|toml|xml|html?|cs
 
 export function fileUI(React,Icon,Tool,{local,attachment,download,size}){
   const {useRef,useState,useEffect}=React
+  const photo=m=>['image/png','image/jpeg','image/webp'].includes(m?.mime)
+  function Thumbnail({entry,open}){
+    const ref=useRef(null)
+    const [src,setSrc]=useState('')
+    const [attempt,retry]=useState(0)
+    const {shared,path,name,alt}=entry
+    useEffect(()=>{
+      const request=new AbortController()
+      const {signal}=request
+      let url,started=false
+      async function load(){
+        if(started||signal.aborted)return
+        started=true
+        try{
+          const blob=shared?await attachment(shared,signal):await local(path,signal)
+          if(signal.aborted)return
+          const type=shared?shared.mime:images[name.split('.').pop().toLowerCase()]
+          url=URL.createObjectURL(blob.slice(0,blob.size,type))
+          setSrc(url)
+        }catch{if(!signal.aborted)setSrc(null)}
+      }
+      const observer=typeof IntersectionObserver==='function'?new IntersectionObserver(rows=>{
+        if(rows.some(row=>row.isIntersecting)){observer.disconnect();void load()}
+      },{rootMargin:'160px'}):null
+      if(observer)observer.observe(ref.current)
+      else void load()
+      return ()=>{observer?.disconnect();request.abort();if(url)URL.revokeObjectURL(url)}
+    },[shared?.seq,shared?.mime,path,name,attempt])
+    return <button type="button" className="cc-thumbnail" ref={ref}
+      aria-label={(src===null?'重试图片 ':'放大图片 ')+name}
+      onClick={()=>{if(src===null){setSrc('');retry(n=>n+1)}else if(src)open(entry)}}>
+      {src?<img src={src} alt={alt||name} decoding="async" onError={()=>setSrc(null)}/>:
+        <span>{src===null?'图片加载失败，点击重试':'正在加载图片…'}</span>}
+    </button>
+  }
   function Preview({file,close}){
     const ref=useRef()
     const [data,show]=useState(null)
@@ -15,10 +50,10 @@ export function fileUI(React,Icon,Tool,{local,attachment,download,size}){
       const {signal}=request
       let url
       async function load(){
-        const blob=file.shared?await attachment(file.shared):await local(file.path,signal)
+        const blob=file.shared?await attachment(file.shared,signal):await local(file.path,signal)
         if(signal.aborted)return
         const ext=file.name.split('.').pop().toLowerCase()
-        const image=images[ext]
+        const image=photo(file.shared)?file.shared.mime:images[ext]
         if(image&&(!file.shared||image===file.shared.mime)){
           url=URL.createObjectURL(blob.slice(0,blob.size,image))
           show({url})
@@ -58,14 +93,21 @@ export function fileUI(React,Icon,Tool,{local,attachment,download,size}){
     const link=(entry,key)=><button type="button" key={key} className="cc-file-link"
       title={entry.shared?'预览会话附件 · '+entry.name:'在当前 DSH 会话中预览 · '+entry.path}
       onClick={()=>open(entry)}><Icon i="file"/><span>{entry.name}</span></button>
-    for(const ref of fileReferences(text)){
+    let embedded=false
+    for(const ref of fileReferences(text,{images:true})){
       const match=shared?.filename===ref.name
       // A colleague's machine path is not permission to open a local namesake.
       if(!match&&!own)continue
-      chunks.push(text.slice(pos,ref.start),link({...ref,shared:match?shared:null},ref.start))
+      const entry={...ref,shared:match?shared:null}
+      chunks.push(text.slice(pos,ref.start))
+      if(ref.kind==='image'&&(match?photo(shared):own)){
+        embedded=embedded||match
+        chunks.push(<Thumbnail key={ref.start+':'+(match?shared.seq:ref.path)} entry={entry} open={open}/>)
+      }else chunks.push(link(entry,ref.start))
       pos=ref.end
     }
     return <>{chunks}{text.slice(pos)}
+      {photo(shared)&&!embedded&&<Thumbnail key={'photo'+shared.seq} entry={{shared,name:shared.filename}} open={open}/>}
       {shared&&<div className="cc-file cc-row"><div className="cc-space">
         {link({shared,name:shared.filename},'attachment')}<small>{size(shared.size)}</small>
       </div><Tool i="download" name={'下载 '+shared.filename} onClick={()=>download(shared)}/></div>}

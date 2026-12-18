@@ -15,7 +15,7 @@
     if (!name2 || name2.startsWith(".") && !name2.slice(1).includes(".")) return;
     return { path, name: name2, location };
   }
-  function fileReferences(text) {
+  function fileReferences(text, { images: images2 = false } = {}) {
     const files = [];
     if (!text || !text.includes(".")) return files;
     let fence = null;
@@ -50,7 +50,16 @@
               if (line[end] === ")") depth--;
               end++;
             }
-            if (!depth && line[i - 1] !== "!") {
+            if (!depth && images2 && line[i - 1] === "!" && line[i - 2] !== "\\") {
+              const dest = line.slice(close + 2, end - 1).trim().replace(/\s+(?:"[^"]*"|'[^']*')$/, "").replace(/^<(.+)>$/, "$1");
+              try {
+                const file = target(decodeURIComponent(dest.replace(/[?#].*$/, "")), true);
+                if (file && /\.(png|jpe?g|gif|webp)$/i.test(file.name)) {
+                  add(i - 1, end, { ...file, alt: line.slice(i + 1, close) }, "image");
+                }
+              } catch {
+              }
+            } else if (!depth && line[i - 1] !== "!") {
               const dest = line.slice(close + 2, end - 1).trim().replace(/^<(.+)>$/, "$1");
               try {
                 add(i, end, target(decodeURIComponent(dest), true), "markdown");
@@ -187,6 +196,60 @@
   var textFile = /^(?:mdx?|markdown|txt|csv|tsv|log|jsonl?|ya?ml|toml|xml|html?|css|js|mjs|ts|tsx|jsx|py|go|java|rs|sql|sh)$/;
   function fileUI(React, Icon, Tool, { local, attachment, download, size }) {
     const { useRef, useState, useEffect } = React;
+    const photo = (m) => ["image/png", "image/jpeg", "image/webp"].includes(m?.mime);
+    function Thumbnail({ entry, open }) {
+      const ref = useRef(null);
+      const [src, setSrc] = useState("");
+      const [attempt, retry] = useState(0);
+      const { shared, path, name: name2, alt } = entry;
+      useEffect(() => {
+        const request = new AbortController();
+        const { signal } = request;
+        let url, started = false;
+        async function load() {
+          if (started || signal.aborted) return;
+          started = true;
+          try {
+            const blob = shared ? await attachment(shared, signal) : await local(path, signal);
+            if (signal.aborted) return;
+            const type = shared ? shared.mime : images[name2.split(".").pop().toLowerCase()];
+            url = URL.createObjectURL(blob.slice(0, blob.size, type));
+            setSrc(url);
+          } catch {
+            if (!signal.aborted) setSrc(null);
+          }
+        }
+        const observer = typeof IntersectionObserver === "function" ? new IntersectionObserver((rows) => {
+          if (rows.some((row) => row.isIntersecting)) {
+            observer.disconnect();
+            void load();
+          }
+        }, { rootMargin: "160px" }) : null;
+        if (observer) observer.observe(ref.current);
+        else void load();
+        return () => {
+          observer?.disconnect();
+          request.abort();
+          if (url) URL.revokeObjectURL(url);
+        };
+      }, [shared?.seq, shared?.mime, path, name2, attempt]);
+      return /* @__PURE__ */ React.createElement(
+        "button",
+        {
+          type: "button",
+          className: "cc-thumbnail",
+          ref,
+          "aria-label": (src === null ? "重试图片 " : "放大图片 ") + name2,
+          onClick: () => {
+            if (src === null) {
+              setSrc("");
+              retry((n) => n + 1);
+            } else if (src) open(entry);
+          }
+        },
+        src ? /* @__PURE__ */ React.createElement("img", { src, alt: alt || name2, decoding: "async", onError: () => setSrc(null) }) : /* @__PURE__ */ React.createElement("span", null, src === null ? "图片加载失败，点击重试" : "正在加载图片…")
+      );
+    }
     function Preview({ file, close }) {
       const ref = useRef();
       const [data, show] = useState(null);
@@ -196,10 +259,10 @@
         const { signal } = request;
         let url;
         async function load() {
-          const blob = file.shared ? await attachment(file.shared) : await local(file.path, signal);
+          const blob = file.shared ? await attachment(file.shared, signal) : await local(file.path, signal);
           if (signal.aborted) return;
           const ext = file.name.split(".").pop().toLowerCase();
-          const image = images[ext];
+          const image = photo(file.shared) ? file.shared.mime : images[ext];
           if (image && (!file.shared || image === file.shared.mime)) {
             url = URL.createObjectURL(blob.slice(0, blob.size, image));
             show({ url });
@@ -254,13 +317,19 @@
         /* @__PURE__ */ React.createElement(Icon, { i: "file" }),
         /* @__PURE__ */ React.createElement("span", null, entry.name)
       );
-      for (const ref of fileReferences(text)) {
+      let embedded = false;
+      for (const ref of fileReferences(text, { images: true })) {
         const match2 = shared?.filename === ref.name;
         if (!match2 && !own) continue;
-        chunks.push(text.slice(pos, ref.start), link({ ...ref, shared: match2 ? shared : null }, ref.start));
+        const entry = { ...ref, shared: match2 ? shared : null };
+        chunks.push(text.slice(pos, ref.start));
+        if (ref.kind === "image" && (match2 ? photo(shared) : own)) {
+          embedded = embedded || match2;
+          chunks.push(/* @__PURE__ */ React.createElement(Thumbnail, { key: ref.start + ":" + (match2 ? shared.seq : ref.path), entry, open }));
+        } else chunks.push(link(entry, ref.start));
         pos = ref.end;
       }
-      return /* @__PURE__ */ React.createElement(React.Fragment, null, chunks, text.slice(pos), shared && /* @__PURE__ */ React.createElement("div", { className: "cc-file cc-row" }, /* @__PURE__ */ React.createElement("div", { className: "cc-space" }, link({ shared, name: shared.filename }, "attachment"), /* @__PURE__ */ React.createElement("small", null, size(shared.size))), /* @__PURE__ */ React.createElement(Tool, { i: "download", name: "下载 " + shared.filename, onClick: () => download(shared) })), file && /* @__PURE__ */ React.createElement(Preview, { file, close: () => open(null) }));
+      return /* @__PURE__ */ React.createElement(React.Fragment, null, chunks, text.slice(pos), photo(shared) && !embedded && /* @__PURE__ */ React.createElement(Thumbnail, { key: "photo" + shared.seq, entry: { shared, name: shared.filename }, open }), shared && /* @__PURE__ */ React.createElement("div", { className: "cc-file cc-row" }, /* @__PURE__ */ React.createElement("div", { className: "cc-space" }, link({ shared, name: shared.filename }, "attachment"), /* @__PURE__ */ React.createElement("small", null, size(shared.size))), /* @__PURE__ */ React.createElement(Tool, { i: "download", name: "下载 " + shared.filename, onClick: () => download(shared) })), file && /* @__PURE__ */ React.createElement(Preview, { file, close: () => open(null) }));
     };
   }
 
@@ -540,7 +609,7 @@
       state = { ...state, ...patch };
       for (const fn of subs) fn();
     };
-    const api = async (path, body, blob = false) => {
+    const api = async (path, body, blob = false, signal) => {
       const gen = generation;
       const form = body instanceof FormData;
       const r = await fetch(base + "/v1/" + path, {
@@ -551,7 +620,7 @@
         referrerPolicy: "no-referrer",
         headers: { Authorization: "Bearer " + token, ...body && !form ? { "Content-Type": "application/json" } : {} },
         body: body ? form ? body : JSON.stringify(body) : void 0,
-        signal: controller.signal
+        signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
       });
       if (gen !== generation) throw new DOMException("Stopped", "AbortError");
       if (!r.ok) throw Object.assign(Error((await r.json().catch(() => null))?.error || "请求失败 " + r.status), { status: r.status });
@@ -623,7 +692,7 @@
   }
 
   // plugin/src/style.css
-  var style_default = ".cc{--ink:var(--dsw-alias-label-primary,#24272b);--muted:var(--dsw-alias-label-secondary,#787d84);--base:var(--dsw-alias-bg-base,white);--line:var(--dsw-alias-border-l3,#8883);--wash:color-mix(in srgb,var(--ink) 5%,transparent);--a:#4972df;--accent:color-mix(in srgb,#5385ff 72%,var(--ink));--soft:color-mix(in srgb,#5585f7 14%,transparent);color:var(--ink);font-size:14px;line-height:1.55;min-width:0}\n.cc *{box-sizing:border-box}\n.cc :is(h2,h3,p){margin:0}\n.cc button,.cc input,.cc select,.cc textarea{font:inherit;color:inherit}\n.cc button{display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;border:none;background:none;min-width:0;border-radius:8px;padding:6px 10px;flex:none;font-size:13px}\n.cc button:not(:disabled):hover{background:var(--wash)}\n.cc button:disabled{opacity:.46;cursor:default}\n.cc button.cc-primary{background:var(--a);color:white;padding:8px 15px;font-weight:500}\n.cc button.cc-primary:hover{background:#365cc4}\n.cc button.cc-outline{border:1px solid var(--line)}\n.cc .cc-icon{padding:5px}\n.cc svg{flex:none;display:block}\n.cc .cc-row{display:flex;align-items:center;gap:8px;min-width:0}\n.cc .cc-space{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}\n.cc .cc-row.cc-space,.cc .cc-person{justify-content:flex-start}\n.cc .cc-muted,.cc p,.cc small,.cc-meta{color:var(--muted)}\n.cc small{font-size:12px;display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:100%}\n.cc-stack{display:flex;flex-direction:column;gap:15px}\n.cc-side{flex:none;order:-1;margin:6px 4px;max-height:min(36vh,360px);overflow-y:auto;scrollbar-width:thin;padding:4px 0;border-block:1px solid var(--line)}\n.cc-side button{padding:5px 7px;line-height:1.45}\n.cc-side .cc-muted{font-size:12px}\n.cc-side .cc-contact{width:100%;justify-content:flex-start}\n.cc button[aria-current=page],.cc button.cc-person[aria-pressed=true]{background:var(--soft)}\n.cc button[aria-expanded=false] svg{transform:rotate(-90deg)}\n.cc-presence{width:7px;height:7px;background:#33b383;border-radius:50%}\n.cc-off{background:#d48c35}\n.cc-count{background:var(--a);color:white;border-radius:16px;padding:1px 6px;font-size:11px}\n.cc-avatar,.cc-logo{display:grid;place-items:center;flex:none;width:33px;height:33px;border-radius:11px;background:color-mix(in srgb,#2aa884 15%,transparent);color:color-mix(in srgb,#2aa884 65%,var(--ink));font-weight:600}\n.cc-team,.cc-logo,.cc-chip{background:var(--soft);color:var(--accent)}\n.cc-logo,.cc-empty .cc-avatar{width:56px;height:56px;border-radius:17px;font-size:24px}\n.cc-logo svg,.cc-empty svg{width:29px;height:29px}\n.cc-root{container:chat / inline-size;position:relative;display:flex;flex:1;width:100%;height:100%;min-height:0;overflow:hidden;background:var(--base)}\n.cc-main,.cc-thread,.cc-aside{min-width:0;min-height:0;display:flex;flex-direction:column;flex:1;overflow:auto}\n.cc-top,.cc-toolbar{min-height:52px;padding:10px 20px;border-bottom:1px solid var(--line);flex:none}\n.cc-top{font-size:13px}\n.cc-toolbar{min-height:67px}\n.cc-toolbar .cc-avatar{margin-right:4px}\n.cc-aside{flex:0 0 clamp(306px,32%,400px);border-left:1px solid var(--line);background:var(--base)}\n.cc-drawer{padding:20px;overflow:auto}\n.cc-error{background:color-mix(in srgb,#e28a39 13%,var(--base));padding:10px 16px;font-size:13px;text-align:center}\n.cc-toast{position:absolute;max-width:min(480px,96%);top:52px;left:50%;transform:translateX(-50%);border-radius:12px;border:1px solid var(--line);z-index:2}\n.cc-login,.cc-empty{width:min(355px,90%);margin:auto;padding:24px 0}\n.cc-empty{display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center}\n.cc-login h2{margin-bottom:-10px;font-size:23px}\n.cc-login p,.cc-note p{font-size:13px}\n.cc-login small,.cc-stack small,.cc-message>small{white-space:normal;overflow-wrap:anywhere}\n.cc-stack label{font-size:13px}\n.cc-stack :is(input:not([type=checkbox]),textarea),.cc select{width:100%;border:1px solid var(--line);border-radius:9px;padding:10px 12px;background:var(--wash);outline-color:var(--a);margin-top:5px;resize:vertical}\n.cc select{margin:0;font-size:12px;max-width:160px;padding:5px}\n.cc option{background:var(--base)}\n.cc-note,.cc-rule{padding:14px;background:var(--wash);border-radius:12px}\n.cc-note{background:color-mix(in srgb,#2aa884 10%,transparent)}\n.cc-note p{margin-top:6px}\n.cc-auto span{padding:3px;width:30px;background:color-mix(in srgb,var(--ink) 17%,transparent);border-radius:20px}\n.cc-auto span:before{content:'';display:block;background:white;border-radius:50%;width:12px;height:12px}\n.cc-auto[aria-pressed=true] span{background:var(--a)}\n.cc-auto[aria-pressed=true] span:before{margin-left:auto}\n.cc-feed{flex:1;min-height:90px;overflow:auto;scrollbar-width:thin}\n.cc-width{max-width:860px;width:100%;margin:0 auto;padding:0 28px}\n.cc-feed .cc-width{display:flex;flex-direction:column;min-height:100%}\n.cc button.cc-center{margin:12px auto}\n.cc-message{max-width:80%;margin:13px 0;display:flex;flex-direction:column;align-items:flex-start;gap:6px;overflow-wrap:anywhere}\n.cc-message.cc-mine{align-self:flex-end;align-items:flex-end}\n.cc-meta{font-size:12px;flex-wrap:wrap}\n.cc-chip{padding:1px 6px;border-radius:5px}\n.cc-quote{border-left:2px solid var(--line);padding-left:8px}\n.cc-bubble{background:var(--wash);padding:11px 15px;border-radius:4px 16px 16px 16px;white-space:pre-wrap;max-width:100%}\n.cc-mine .cc-bubble{background:var(--soft);border-radius:16px 4px 16px 16px}\n.cc-file{width:min(292px,100%);margin-top:4px;white-space:normal}\n.cc-file img{max-width:100%;max-height:260px;border-radius:10px;object-fit:contain}\n.cc-file .cc-space{white-space:normal}\n.cc-ops{flex-wrap:wrap}\n.cc-ops button{background:var(--wash);padding:4px 8px;font-size:12px}\n.cc-ops button:first-child{color:var(--accent);background:var(--soft)}\n.cc-bottom{padding-bottom:20px;padding-top:8px}\n.cc-compose{border:1px solid var(--line);padding:12px 14px;border-radius:17px;background:color-mix(in srgb,var(--ink) 3%,transparent)}\n.cc-compose:focus-within{border-color:var(--accent)}\n.cc-compose textarea{border:0;outline:0;resize:none;background:transparent;width:100%;padding:4px;color:var(--ink)}\n@container chat (max-width:850px){.cc-aside{position:absolute;inset:0 0 0 auto;width:min(100%,360px);box-shadow:-8px 0 32px #0001}.cc-width{padding-inline:15px}.cc-top,.cc-toolbar{padding:8px 12px;gap:3px}.cc-top button{padding:5px}.cc-message{max-width:94%}}\n@container chat (max-width:460px){.cc-top,.cc-toolbar,.cc-compose .cc-row{flex-wrap:wrap}.cc-top>.cc-space{flex-basis:100%}.cc-compose small{display:none}.cc select{max-width:125px}}\n.cc-private{position:absolute;inset:0 0 0 auto;width:min(100%,360px);box-shadow:-10px 0 42px #0002}\n.cc-file{min-width:min(260px,48cqw);width:auto}\n.cc-message{margin:10px 0}\n.cc-ops button{background:none;color:var(--muted);font-size:12px}\n.cc-ops button:first-child{color:var(--accent)}\n.cc-feed .cc-message.cc-mine{align-items:flex-end}\n.cc-root .cc-toolbar .cc-space{font-size:15px}\n.cc button.cc-file-link{max-width:100%;gap:4px;vertical-align:baseline;color:var(--accent);padding:0 2px;font-size:inherit;text-align:left;white-space:normal;overflow-wrap:anywhere;text-decoration:underline;text-underline-offset:3px}\n.cc .cc-file-link svg{width:15px;height:15px}\n.cc .cc-file-link span{min-width:0}\n.cc .cc-viewer{margin:auto;padding:0;width:min(820px,92vw);max-height:86vh;overflow:hidden;border:1px solid var(--line);border-radius:14px;background:var(--base);color:var(--ink);box-shadow:0 12px 48px #0002;white-space:normal}\n.cc .cc-viewer::backdrop{background:#10131b66}\n.cc .cc-viewer header{padding:14px 18px;border-bottom:1px solid var(--line)}\n.cc .cc-view-content{overflow:auto;max-height:calc(86vh - 85px);padding:20px}\n.cc .cc-view-content img{display:block;max-width:100%;max-height:68vh;margin:auto;object-fit:contain}\n.cc .cc-view-content pre{margin:0;font:inherit;line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere}\n.cc .cc-view-content table{width:100%;margin-top:12px;border-collapse:collapse;font-size:14px}\n.cc .cc-view-content td{padding:10px 14px;border:1px solid var(--line);min-width:90px;max-width:420px;white-space:pre-wrap;overflow-wrap:anywhere}\n.cc .cc-view-content tr:first-child{background:var(--wash);font-weight:600}\n";
+  var style_default = ".cc{--ink:var(--dsw-alias-label-primary,#24272b);--muted:var(--dsw-alias-label-secondary,#787d84);--base:var(--dsw-alias-bg-base,white);--line:var(--dsw-alias-border-l3,#8883);--wash:color-mix(in srgb,var(--ink) 5%,transparent);--a:#4972df;--accent:color-mix(in srgb,#5385ff 72%,var(--ink));--soft:color-mix(in srgb,#5585f7 14%,transparent);color:var(--ink);font-size:14px;line-height:1.55;min-width:0}\n.cc *{box-sizing:border-box}\n.cc :is(h2,h3,p){margin:0}\n.cc button,.cc input,.cc select,.cc textarea{font:inherit;color:inherit}\n.cc button{display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;border:none;background:none;min-width:0;border-radius:8px;padding:6px 10px;flex:none;font-size:13px}\n.cc button:not(:disabled):hover{background:var(--wash)}\n.cc button:disabled{opacity:.46;cursor:default}\n.cc button.cc-primary{background:var(--a);color:white;padding:8px 15px;font-weight:500}\n.cc button.cc-primary:hover{background:#365cc4}\n.cc button.cc-outline{border:1px solid var(--line)}\n.cc .cc-icon{padding:5px}\n.cc svg{flex:none;display:block}\n.cc .cc-row{display:flex;align-items:center;gap:8px;min-width:0}\n.cc .cc-space{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}\n.cc .cc-row.cc-space,.cc .cc-person{justify-content:flex-start}\n.cc .cc-muted,.cc p,.cc small,.cc-meta{color:var(--muted)}\n.cc small{font-size:12px;display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:100%}\n.cc-stack{display:flex;flex-direction:column;gap:15px}\n.cc-side{flex:none;order:-1;margin:6px 4px;max-height:min(36vh,360px);overflow-y:auto;scrollbar-width:thin;padding:4px 0;border-block:1px solid var(--line)}\n.cc-side button{padding:5px 7px;line-height:1.45}\n.cc-side .cc-muted{font-size:12px}\n.cc-side .cc-contact{width:100%;justify-content:flex-start}\n.cc button[aria-current=page],.cc button.cc-person[aria-pressed=true]{background:var(--soft)}\n.cc button[aria-expanded=false] svg{transform:rotate(-90deg)}\n.cc-presence{width:7px;height:7px;background:#33b383;border-radius:50%}\n.cc-off{background:#d48c35}\n.cc-count{background:var(--a);color:white;border-radius:16px;padding:1px 6px;font-size:11px}\n.cc-avatar,.cc-logo{display:grid;place-items:center;flex:none;width:33px;height:33px;border-radius:11px;background:color-mix(in srgb,#2aa884 15%,transparent);color:color-mix(in srgb,#2aa884 65%,var(--ink));font-weight:600}\n.cc-team,.cc-logo,.cc-chip{background:var(--soft);color:var(--accent)}\n.cc-logo,.cc-empty .cc-avatar{width:56px;height:56px;border-radius:17px;font-size:24px}\n.cc-logo svg,.cc-empty svg{width:29px;height:29px}\n.cc-root{container:chat / inline-size;position:relative;display:flex;flex:1;width:100%;height:100%;min-height:0;overflow:hidden;background:var(--base)}\n.cc-main,.cc-thread,.cc-aside{min-width:0;min-height:0;display:flex;flex-direction:column;flex:1;overflow:auto}\n.cc-top,.cc-toolbar{min-height:52px;padding:10px 20px;border-bottom:1px solid var(--line);flex:none}\n.cc-top{font-size:13px}\n.cc-toolbar{min-height:67px}\n.cc-toolbar .cc-avatar{margin-right:4px}\n.cc-aside{flex:0 0 clamp(306px,32%,400px);border-left:1px solid var(--line);background:var(--base)}\n.cc-drawer{padding:20px;overflow:auto}\n.cc-error{background:color-mix(in srgb,#e28a39 13%,var(--base));padding:10px 16px;font-size:13px;text-align:center}\n.cc-toast{position:absolute;max-width:min(480px,96%);top:52px;left:50%;transform:translateX(-50%);border-radius:12px;border:1px solid var(--line);z-index:2}\n.cc-login,.cc-empty{width:min(355px,90%);margin:auto;padding:24px 0}\n.cc-empty{display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center}\n.cc-login h2{margin-bottom:-10px;font-size:23px}\n.cc-login p,.cc-note p{font-size:13px}\n.cc-login small,.cc-stack small,.cc-message>small{white-space:normal;overflow-wrap:anywhere}\n.cc-stack label{font-size:13px}\n.cc-stack :is(input:not([type=checkbox]),textarea),.cc select{width:100%;border:1px solid var(--line);border-radius:9px;padding:10px 12px;background:var(--wash);outline-color:var(--a);margin-top:5px;resize:vertical}\n.cc select{margin:0;font-size:12px;max-width:160px;padding:5px}\n.cc option{background:var(--base)}\n.cc-note,.cc-rule{padding:14px;background:var(--wash);border-radius:12px}\n.cc-note{background:color-mix(in srgb,#2aa884 10%,transparent)}\n.cc-note p{margin-top:6px}\n.cc-auto span{padding:3px;width:30px;background:color-mix(in srgb,var(--ink) 17%,transparent);border-radius:20px}\n.cc-auto span:before{content:'';display:block;background:white;border-radius:50%;width:12px;height:12px}\n.cc-auto[aria-pressed=true] span{background:var(--a)}\n.cc-auto[aria-pressed=true] span:before{margin-left:auto}\n.cc-feed{flex:1;min-height:90px;overflow:auto;scrollbar-width:thin}\n.cc-width{max-width:860px;width:100%;margin:0 auto;padding:0 28px}\n.cc-feed .cc-width{display:flex;flex-direction:column;min-height:100%}\n.cc button.cc-center{margin:12px auto}\n.cc-message{max-width:80%;margin:13px 0;display:flex;flex-direction:column;align-items:flex-start;gap:6px;overflow-wrap:anywhere}\n.cc-message.cc-mine{align-self:flex-end;align-items:flex-end}\n.cc-meta{font-size:12px;flex-wrap:wrap}\n.cc-chip{padding:1px 6px;border-radius:5px}\n.cc-quote{border-left:2px solid var(--line);padding-left:8px}\n.cc-bubble{background:var(--wash);padding:11px 15px;border-radius:4px 16px 16px 16px;white-space:pre-wrap;max-width:100%}\n.cc-mine .cc-bubble{background:var(--soft);border-radius:16px 4px 16px 16px}\n.cc-file{width:min(292px,100%);margin-top:4px;white-space:normal}\n.cc-file img{max-width:100%;max-height:260px;border-radius:10px;object-fit:contain}\n.cc-file .cc-space{white-space:normal}\n.cc-ops{flex-wrap:wrap}\n.cc-ops button{background:var(--wash);padding:4px 8px;font-size:12px}\n.cc-ops button:first-child{color:var(--accent);background:var(--soft)}\n.cc-bottom{padding-bottom:20px;padding-top:8px}\n.cc-compose{border:1px solid var(--line);padding:12px 14px;border-radius:17px;background:color-mix(in srgb,var(--ink) 3%,transparent)}\n.cc-compose:focus-within{border-color:var(--accent)}\n.cc-compose textarea{border:0;outline:0;resize:none;background:transparent;width:100%;padding:4px;color:var(--ink)}\n@container chat (max-width:850px){.cc-aside{position:absolute;inset:0 0 0 auto;width:min(100%,360px);box-shadow:-8px 0 32px #0001}.cc-width{padding-inline:15px}.cc-top,.cc-toolbar{padding:8px 12px;gap:3px}.cc-top button{padding:5px}.cc-message{max-width:94%}}\n@container chat (max-width:460px){.cc-top,.cc-toolbar,.cc-compose .cc-row{flex-wrap:wrap}.cc-top>.cc-space{flex-basis:100%}.cc-compose small{display:none}.cc select{max-width:125px}}\n.cc-private{position:absolute;inset:0 0 0 auto;width:min(100%,360px);box-shadow:-10px 0 42px #0002}\n.cc-file{min-width:min(260px,48cqw);width:auto}\n.cc-message{margin:10px 0}\n.cc-ops button{background:none;color:var(--muted);font-size:12px}\n.cc-ops button:first-child{color:var(--accent)}\n.cc-feed .cc-message.cc-mine{align-items:flex-end}\n.cc-root .cc-toolbar .cc-space{font-size:15px}\n.cc button.cc-file-link{max-width:100%;gap:4px;vertical-align:baseline;color:var(--accent);padding:0 2px;font-size:inherit;text-align:left;white-space:normal;overflow-wrap:anywhere;text-decoration:underline;text-underline-offset:3px}\n.cc .cc-file-link svg{width:15px;height:15px}\n.cc .cc-file-link span{min-width:0}\n.cc .cc-viewer{margin:auto;padding:0;width:min(820px,92vw);max-height:86vh;overflow:hidden;border:1px solid var(--line);border-radius:14px;background:var(--base);color:var(--ink);box-shadow:0 12px 48px #0002;white-space:normal}\n.cc .cc-viewer::backdrop{background:#10131b66}\n.cc .cc-viewer header{padding:14px 18px;border-bottom:1px solid var(--line)}\n.cc .cc-view-content{overflow:auto;max-height:calc(86vh - 85px);padding:20px}\n.cc .cc-view-content img{display:block;max-width:100%;max-height:68vh;margin:auto;object-fit:contain}\n.cc .cc-view-content pre{margin:0;font:inherit;line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere}\n.cc .cc-view-content table{width:100%;margin-top:12px;border-collapse:collapse;font-size:14px}\n.cc .cc-view-content td{padding:10px 14px;border:1px solid var(--line);min-width:90px;max-width:420px;white-space:pre-wrap;overflow-wrap:anywhere}\n.cc .cc-view-content tr:first-child{background:var(--wash);font-weight:600}\n\n.cc.cc-index{order:1;flex:none;margin:4px 8px;max-height:min(25vh,240px);overflow:auto;scrollbar-width:thin;border-top:1px solid var(--line)}\n.cc-index summary{cursor:pointer;padding:9px 5px;color:var(--muted);font-size:13px}\n.cc-index button{width:100%;padding:5px 8px;text-align:left}\n.cc-index .cc-space{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.cc button.cc-thumbnail{display:block;max-width:100%;padding:0;min-height:32px;min-width:90px;margin:5px 0;cursor:zoom-in;overflow:hidden;border-radius:9px}\n.cc-thumbnail img{display:block;max-width:min(100%,420px,55cqw);max-height:300px;object-fit:contain}\n.cc-thumbnail span{font-size:12px;padding:4px 8px}\n";
 
   // plugin/package.json
   var name = "@yangyuchen/chiefchat";
@@ -697,6 +766,23 @@
         return /* @__PURE__ */ React.createElement("div", { key: g }, /* @__PURE__ */ React.createElement("div", { className: "cc-row" }, /* @__PURE__ */ React.createElement("button", { className: "cc-row cc-space cc-muted", "aria-expanded": !fold[g], onClick: () => setFold({ ...fold, [g]: !fold[g] }) }, /* @__PURE__ */ React.createElement(Icon, { i: "down" }), g ? "同事群聊" : "同事单聊", " · ", list.length), /* @__PURE__ */ React.createElement(Tool, { i: "plus", name: g ? "创建群聊" : "发起单聊", onClick: () => show({ side: g ? "group" : "person" }) })), !fold[g] && list.map((r) => /* @__PURE__ */ React.createElement("button", { className: "cc-contact cc-row", "aria-current": active && room === r.id ? "page" : void 0, onClick: () => show({ room: r.id }), key: r.id }, /* @__PURE__ */ React.createElement(Avatar, { text: title(data, r), group: r.grouped }), /* @__PURE__ */ React.createElement("span", { className: "cc-space" }, title(data, r), /* @__PURE__ */ React.createElement("small", null, r.preview?.body || r.preview?.filename || "开始聊天")), r.unread > 0 && /* @__PURE__ */ React.createElement("span", { className: "cc-count" }, r.unread))));
       }));
     }
+    function TeamIndex() {
+      const { data, room } = useChat();
+      const active = useSyncExternalStore(ctx.layout.panelInfo.subscribe, ctx.layout.panelInfo.getSnapshot).activePanelId === panel;
+      if (!data?.rooms.length) return null;
+      return /* @__PURE__ */ React.createElement("details", { className: "cc cc-index" }, /* @__PURE__ */ React.createElement("summary", null, "团队会话 · ", data.rooms.length), data.rooms.map((r) => /* @__PURE__ */ React.createElement(
+        "button",
+        {
+          key: r.id,
+          className: "cc-row",
+          "aria-current": active && room === r.id ? "page" : void 0,
+          onClick: () => show({ room: r.id })
+        },
+        /* @__PURE__ */ React.createElement(Icon, { i: r.grouped ? "group" : "chat" }),
+        /* @__PURE__ */ React.createElement("span", { className: "cc-space" }, title(data, r)),
+        r.unread > 0 && /* @__PURE__ */ React.createElement("span", { className: "cc-count" }, r.unread)
+      )));
+    }
     function Layer({ wide, children }) {
       const anchor = useRef(null);
       const [column, setColumn] = useState(null);
@@ -714,7 +800,7 @@
         obs.observe(box, { childList: true, subtree: true });
         return () => obs.disconnect();
       }, [wide]);
-      return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { ref: anchor, style: { display: "contents" } }, children), wide && column && createPortal(/* @__PURE__ */ React.createElement(Sidebar, null), column));
+      return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { ref: anchor, style: { display: "contents" } }, children), wide && column && createPortal(/* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Sidebar, null), /* @__PURE__ */ React.createElement(TeamIndex, null)), column));
     }
     function Login() {
       const { connecting } = useChat();
@@ -777,7 +863,7 @@
       };
       return /* @__PURE__ */ React.createElement("div", { className: "cc-stack" }, /* @__PURE__ */ React.createElement("div", { className: "cc-note" }, /* @__PURE__ */ React.createElement("b", null, "仅本人可见"), /* @__PURE__ */ React.createElement("p", null, "下方内容和已保存的 Chief 档案会交给 DSH 主机上的本地模型。未配置时仅查自己的公开问答。不会读取附件或执行操作。")), /* @__PURE__ */ React.createElement("label", null, "回复偏好", /* @__PURE__ */ React.createElement("textarea", { rows: 2, maxLength: 600, value: style, onChange: (e) => prefer(e.target.value) })), /* @__PURE__ */ React.createElement("label", null, "私下提问", /* @__PURE__ */ React.createElement("textarea", { rows: 5, maxLength: 4e3, value: question, onChange: (e) => change2(e.target.value) })), /* @__PURE__ */ React.createElement("button", { className: "cc-primary", disabled: busy || !question.trim(), onClick: ask }, busy ? "起草中…" : "仅问本机"), error && /* @__PURE__ */ React.createElement("p", null, error), answer && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "cc-rule", style: { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } }, /* @__PURE__ */ React.createElement(MessageFiles, { text: answer, own: true })), /* @__PURE__ */ React.createElement("button", { className: "cc-outline", onClick: () => put(answer) }, "放入外发草稿"), /* @__PURE__ */ React.createElement("small", null, "请核对内容，发送后对方会看到本人身份。")));
     }
-    const attachment = (m) => api("files/" + m.seq, null, true);
+    const attachment = (m, signal) => api("files/" + m.seq, null, true, signal);
     const MessageFiles = fileUI(React, Icon, Tool, {
       attachment,
       size,

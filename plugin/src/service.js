@@ -8,13 +8,13 @@ export function service(){
   const fresh=()=>({data:null,room:null,side:'',error:'',connecting:false,offline:false})
   let state=fresh()
   const set=patch=>{ state={...state,...patch};for(const fn of subs)fn() }
-  const api=async(path,body,blob=false)=>{
+  const api=async(path,body,blob=false,signal)=>{
     const gen=generation
     const form=body instanceof FormData
     const r=await fetch(base+'/v1/'+path,{
       method:body?'POST':'GET',cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',
       headers:{Authorization:'Bearer '+token,...(body&&!form?{'Content-Type':'application/json'}:{})},
-      body:body?(form?body:JSON.stringify(body)):undefined,signal:controller.signal
+      body:body?(form?body:JSON.stringify(body)):undefined,signal:signal?AbortSignal.any([signal,controller.signal]):controller.signal
     })
     if(gen!==generation) throw new DOMException('Stopped','AbortError')
     if(!r.ok) throw Object.assign(Error((await r.json().catch(()=>null))?.error||'请求失败 '+r.status),{status:r.status})

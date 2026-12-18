@@ -17,7 +17,7 @@ function target(raw, quoted) {
   return { path, name, location }
 }
 
-export function fileReferences(text) {
+export function fileReferences(text, { images = false } = {}) {
   const files = []
   if (!text || !text.includes('.')) return files
   let fence = null
@@ -49,7 +49,15 @@ export function fileReferences(text) {
             if (line[end] === ')') depth--
             end++
           }
-          if (!depth && line[i - 1] !== '!') {
+          if (!depth && images && line[i - 1] === '!' && line[i - 2] !== '\\') {
+            const dest = line.slice(close + 2, end - 1).trim().replace(/\s+(?:"[^"]*"|'[^']*')$/, '').replace(/^<(.+)>$/, '$1')
+            try {
+              const file = target(decodeURIComponent(dest.replace(/[?#].*$/, '')), true)
+              if (file && /\.(png|jpe?g|gif|webp)$/i.test(file.name)) {
+                add(i - 1, end, { ...file, alt: line.slice(i + 1, close) }, 'image')
+              }
+            } catch { /* malformed escape */ }
+          } else if (!depth && line[i - 1] !== '!') {
             const dest = line.slice(close + 2, end - 1).trim().replace(/^<(.+)>$/, '$1')
             try { add(i, end, target(decodeURIComponent(dest), true), 'markdown') } catch { /* malformed escape */ }
           }

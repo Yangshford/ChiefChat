@@ -97,3 +97,11 @@
 .cc .cc-view-content table{width:100%;margin-top:12px;border-collapse:collapse;font-size:14px}
 .cc .cc-view-content td{padding:10px 14px;border:1px solid var(--line);min-width:90px;max-width:420px;white-space:pre-wrap;overflow-wrap:anywhere}
 .cc .cc-view-content tr:first-child{background:var(--wash);font-weight:600}
+
+.cc.cc-index{order:1;flex:none;margin:4px 8px;max-height:min(25vh,240px);overflow:auto;scrollbar-width:thin;border-top:1px solid var(--line)}
+.cc-index summary{cursor:pointer;padding:9px 5px;color:var(--muted);font-size:13px}
+.cc-index button{width:100%;padding:5px 8px;text-align:left}
+.cc-index .cc-space{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cc button.cc-thumbnail{display:block;max-width:100%;padding:0;min-height:32px;min-width:90px;margin:5px 0;cursor:zoom-in;overflow:hidden;border-radius:9px}
+.cc-thumbnail img{display:block;max-width:min(100%,420px,55cqw);max-height:300px;object-fit:contain}
+.cc-thumbnail span{font-size:12px;padding:4px 8px}
