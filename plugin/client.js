@@ -197,6 +197,34 @@
   function fileUI(React, Icon, Tool, { local, attachment, download, size }) {
     const { useRef, useState, useEffect } = React;
     const photo = (m) => ["image/png", "image/jpeg", "image/webp"].includes(m?.mime);
+    function Picture({ src, blob, alt, failed }) {
+      const [inline, setInline] = useState("");
+      const [fallback, start] = useState(false);
+      useEffect(() => {
+        if (!fallback) return;
+        const reader = new FileReader();
+        reader.onload = () => setInline(reader.result);
+        reader.onerror = () => setInline(null);
+        reader.readAsDataURL(blob);
+        return () => reader.abort();
+      }, [fallback, blob]);
+      useEffect(() => {
+        if (inline === null) failed();
+      }, [inline, failed]);
+      if (fallback && !inline) return /* @__PURE__ */ React.createElement("span", null, "正在加载图片…");
+      return /* @__PURE__ */ React.createElement(
+        "img",
+        {
+          src: inline || src,
+          alt,
+          decoding: "async",
+          onError: () => {
+            if (fallback || blob.size > 12 * 1024 * 1024) failed();
+            else start(true);
+          }
+        }
+      );
+    }
     function Thumbnail({ entry, open }) {
       const ref = useRef(null);
       const [src, setSrc] = useState("");
@@ -213,8 +241,9 @@
             const blob = shared ? await attachment(shared, signal) : await local(path, signal);
             if (signal.aborted) return;
             const type = shared ? shared.mime : images[name2.split(".").pop().toLowerCase()];
-            url = URL.createObjectURL(blob.slice(0, blob.size, type));
-            setSrc(url);
+            const image = blob.slice(0, blob.size, type);
+            url = URL.createObjectURL(image);
+            setSrc({ url, blob: image });
           } catch {
             if (!signal.aborted) setSrc(null);
           }
@@ -247,7 +276,7 @@
             } else if (src) open(entry);
           }
         },
-        src ? /* @__PURE__ */ React.createElement("img", { src, alt: alt || name2, decoding: "async", onError: () => setSrc(null) }) : /* @__PURE__ */ React.createElement("span", null, src === null ? "图片加载失败，点击重试" : "正在加载图片…")
+        src ? /* @__PURE__ */ React.createElement(Picture, { key: src.url, src: src.url, blob: src.blob, alt: alt || name2, failed: () => setSrc(null) }) : /* @__PURE__ */ React.createElement("span", null, src === null ? "图片加载失败，点击重试" : "正在加载图片…")
       );
     }
     function Preview({ file, close }) {
@@ -264,8 +293,9 @@
           const ext = file.name.split(".").pop().toLowerCase();
           const image = photo(file.shared) ? file.shared.mime : images[ext];
           if (image && (!file.shared || image === file.shared.mime)) {
-            url = URL.createObjectURL(blob.slice(0, blob.size, image));
-            show({ url });
+            const picture = blob.slice(0, blob.size, image);
+            url = URL.createObjectURL(picture);
+            show({ url, blob: picture });
           } else if (textFile.test(ext)) {
             const head = await blob.slice(0, 256 * 1024).text();
             if (head.includes("\0")) throw Error();
@@ -298,7 +328,7 @@
           }
         },
         /* @__PURE__ */ React.createElement("header", { className: "cc-row" }, /* @__PURE__ */ React.createElement(Icon, { i: "file" }), /* @__PURE__ */ React.createElement("div", { className: "cc-space" }, /* @__PURE__ */ React.createElement("b", null, file.name), /* @__PURE__ */ React.createElement("small", { title: file.path }, file.shared ? "会话附件" : file.path)), file.shared && /* @__PURE__ */ React.createElement(Tool, { name: "下载原件 " + file.name, i: "download", onClick: () => download(file.shared) }), /* @__PURE__ */ React.createElement(Tool, { name: "关闭文件预览", i: "close", onClick: close })),
-        /* @__PURE__ */ React.createElement("div", { className: "cc-view-content" }, !data && /* @__PURE__ */ React.createElement("p", null, "正在读取文件…"), data?.error && /* @__PURE__ */ React.createElement("p", { role: "alert" }, data.error, file.shared ? " 可以下载原件。" : ""), data?.url && /* @__PURE__ */ React.createElement("img", { src: data.url, alt: file.name, onError: () => show({ error: "图片加载失败。" }) }), data?.text !== void 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("pre", null, data.text || "空文件"), data.truncated && /* @__PURE__ */ React.createElement("small", null, "仅显示前 256 KiB。")), table && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", null, table.name, " · 仅显示单元格内容", table.truncated ? "，已截断" : ""), /* @__PURE__ */ React.createElement("table", null, /* @__PURE__ */ React.createElement("tbody", null, table.rows.map((row, i) => /* @__PURE__ */ React.createElement("tr", { key: i }, Array.from({ length: table.cols }, (_, j) => /* @__PURE__ */ React.createElement("td", { key: j }, row[j]))))))))
+        /* @__PURE__ */ React.createElement("div", { className: "cc-view-content" }, !data && /* @__PURE__ */ React.createElement("p", null, "正在读取文件…"), data?.error && /* @__PURE__ */ React.createElement("p", { role: "alert" }, data.error, file.shared ? " 可以下载原件。" : ""), data?.url && /* @__PURE__ */ React.createElement(Picture, { key: data.url, src: data.url, blob: data.blob, alt: file.name, failed: () => show({ error: "图片加载失败。" }) }), data?.text !== void 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("pre", null, data.text || "空文件"), data.truncated && /* @__PURE__ */ React.createElement("small", null, "仅显示前 256 KiB。")), table && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", null, table.name, " · 仅显示单元格内容", table.truncated ? "，已截断" : ""), /* @__PURE__ */ React.createElement("table", null, /* @__PURE__ */ React.createElement("tbody", null, table.rows.map((row, i) => /* @__PURE__ */ React.createElement("tr", { key: i }, Array.from({ length: table.cols }, (_, j) => /* @__PURE__ */ React.createElement("td", { key: j }, row[j]))))))))
       );
     }
     return function MessageFiles({ text = "", shared, own = false }) {

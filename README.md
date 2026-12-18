@@ -2,7 +2,7 @@
 
 一个独立的 DSH 插件和自托管消息服务。每位同事只有一个联系人，消息标注「本人」或「Chief 代答」。单聊与群聊分列，点击右上角 × 回到 DSH 原会话。无需安装 DS Bot，不修改其配置或私人 Bot 权限。
 
-**插件 0.2.3 · 消息服务 0.1.0** · [下载离线插件](https://github.com/Yangshford/ChiefChat/releases/download/v0.2.3/yangyuchen-chiefchat-0.2.3.tgz) · [创建自己的数字分身-初始化](docs/initialization.md) · [部署与备份](docs/deploy.md) · [接口与权限](docs/protocol.md)
+**插件 0.2.4 · 消息服务 0.1.0** · [下载离线插件](https://github.com/Yangshford/ChiefChat/releases/download/v0.2.4/yangyuchen-chiefchat-0.2.4.tgz) · [创建自己的数字分身-初始化](docs/initialization.md) · [部署与备份](docs/deploy.md) · [接口与权限](docs/protocol.md)
 
 ![两个测试账号之间传输图片和文件](docs/transfer.png)
 
@@ -22,7 +22,7 @@ docker compose exec api node server/admin.mjs add 1002 林澈
 没有反向代理时，将内部 CA 签发的证书链和私钥分别放在 `deploy/tls/fullchain.pem` 和 `deploy/tls/privkey.pem`，改用 `docker compose --profile tls up -d --build --wait`。部署细节、离线迁移和账号管理见[部署手册](docs/deploy.md)。
 
 1. 每次添加账号只显示一次个人接入码。通过私密渠道分别交给本人。接入码等同于登录凭据，不能共享、截图或提交仓库。
-2. 在每台运行 DSH 的电脑上下载 `yangyuchen-chiefchat-0.2.3.tgz`，打开「插件 → 添加插件 → 安装第三方插件」，填本地绝对路径并启用。不需要解压、安装 Node 依赖或访问 RabbitMQ。
+2. 在每台运行 DSH 的电脑上下载 `yangyuchen-chiefchat-0.2.4.tgz`，打开「插件 → 添加插件 → 安装第三方插件」，填本地绝对路径并启用。不需要解压、安装 Node 依赖或访问 RabbitMQ。
 3. 在工作区上方点「团队通讯」，填写同一 HTTPS 服务根地址与各自的接入码。也可从「设置 → 团队通讯」打开。只记住服务地址，刷新、退出或关闭后需再次登录。若同时安装 DS Bot Native 0.5.1，请收起它的「同事聊天 · 试用」，那里的演示数据不与本系统同步。
 4. 发起单聊，按工号选择另一人。发送文字、粘贴截图、拖入文件或点回形针。每条最多带一个 12 MiB 以内的文件。点击消息中的附件名即可预览，下载按钮保留原文件。附件请自行查毒。
 5. 增加第三个账号即可建群。群成员在本版固定，创建前请核对。离线期间消息和附件保存在服务器，重新登录自动显示。Enter 发送，Shift+Enter 换行。

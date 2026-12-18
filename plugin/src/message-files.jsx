@@ -7,6 +7,24 @@ const textFile=/^(?:mdx?|markdown|txt|csv|tsv|log|jsonl?|ya?ml|toml|xml|html?|cs
 export function fileUI(React,Icon,Tool,{local,attachment,download,size}){
   const {useRef,useState,useEffect}=React
   const photo=m=>['image/png','image/jpeg','image/webp'].includes(m?.mime)
+  // Prefer revocable blob URLs. A desktop webview may reject them even
+  // when the authenticated download succeeded. Reuse those exact bytes.
+  function Picture({src,blob,alt,failed}){
+    const [inline,setInline]=useState('')
+    const [fallback,start]=useState(false)
+    useEffect(()=>{
+      if(!fallback)return
+      const reader=new FileReader()
+      reader.onload=()=>setInline(reader.result)
+      reader.onerror=()=>setInline(null)
+      reader.readAsDataURL(blob)
+      return ()=>reader.abort()
+    },[fallback,blob])
+    useEffect(()=>{if(inline===null)failed()},[inline,failed])
+    if(fallback&&!inline)return <span>正在加载图片…</span>
+    return <img src={inline||src} alt={alt} decoding="async"
+      onError={()=>{if(fallback||blob.size>12*1024*1024)failed();else start(true)}}/>
+  }
   function Thumbnail({entry,open}){
     const ref=useRef(null)
     const [src,setSrc]=useState('')
@@ -23,8 +41,9 @@ export function fileUI(React,Icon,Tool,{local,attachment,download,size}){
           const blob=shared?await attachment(shared,signal):await local(path,signal)
           if(signal.aborted)return
           const type=shared?shared.mime:images[name.split('.').pop().toLowerCase()]
-          url=URL.createObjectURL(blob.slice(0,blob.size,type))
-          setSrc(url)
+          const image=blob.slice(0,blob.size,type)
+          url=URL.createObjectURL(image)
+          setSrc({url,blob:image})
         }catch{if(!signal.aborted)setSrc(null)}
       }
       const observer=typeof IntersectionObserver==='function'?new IntersectionObserver(rows=>{
@@ -37,7 +56,7 @@ export function fileUI(React,Icon,Tool,{local,attachment,download,size}){
     return <button type="button" className="cc-thumbnail" ref={ref}
       aria-label={(src===null?'重试图片 ':'放大图片 ')+name}
       onClick={()=>{if(src===null){setSrc('');retry(n=>n+1)}else if(src)open(entry)}}>
-      {src?<img src={src} alt={alt||name} decoding="async" onError={()=>setSrc(null)}/>:
+      {src?<Picture key={src.url} src={src.url} blob={src.blob} alt={alt||name} failed={()=>setSrc(null)}/>:
         <span>{src===null?'图片加载失败，点击重试':'正在加载图片…'}</span>}
     </button>
   }
@@ -55,8 +74,9 @@ export function fileUI(React,Icon,Tool,{local,attachment,download,size}){
         const ext=file.name.split('.').pop().toLowerCase()
         const image=photo(file.shared)?file.shared.mime:images[ext]
         if(image&&(!file.shared||image===file.shared.mime)){
-          url=URL.createObjectURL(blob.slice(0,blob.size,image))
-          show({url})
+          const picture=blob.slice(0,blob.size,image)
+          url=URL.createObjectURL(picture)
+          show({url,blob:picture})
         }else if(textFile.test(ext)){
           const head=await blob.slice(0,256*1024).text()
           if(head.includes('\u0000'))throw Error()
@@ -79,7 +99,7 @@ export function fileUI(React,Icon,Tool,{local,attachment,download,size}){
       <div className="cc-view-content">
         {!data&&<p>正在读取文件…</p>}
         {data?.error&&<p role="alert">{data.error}{file.shared?' 可以下载原件。':''}</p>}
-        {data?.url&&<img src={data.url} alt={file.name} onError={()=>show({error:'图片加载失败。'})}/>}
+        {data?.url&&<Picture key={data.url} src={data.url} blob={data.blob} alt={file.name} failed={()=>show({error:'图片加载失败。'})}/>}
         {data?.text!==undefined&&<><pre>{data.text||'空文件'}</pre>{data.truncated&&<small>仅显示前 256 KiB。</small>}</>}
         {table&&<><p>{table.name} · 仅显示单元格内容{table.truncated?'，已截断':''}</p>
           <table><tbody>{table.rows.map((row,i)=><tr key={i}>{Array.from({length:table.cols},(_,j)=><td key={j}>{row[j]}</td>)}</tr>)}</tbody></table></>}
