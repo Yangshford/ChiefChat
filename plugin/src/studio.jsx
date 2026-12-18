@@ -126,8 +126,8 @@ export function initializeUI(React,Icon,Tool){
     const countLabel=n+' 段会话 · '+groups(chosen).length+' 个工作区'
     const exitSafe=()=>{if(stage==='run'||stage==='review'){if(!window.confirm('退出会丢弃尚未保存的草稿，是否继续？'))return}exit()}
     return <div className="cc cs" onKeyDown={e=>{e.stopPropagation();if(e.key==='Escape'){if(sample)peek(null);else exitSafe()}}}>
-      <header className="cc-row cs-head"><Icon i="shield"/><b>我的 Chief</b><span className="cs-slash">/</span><span className="cc-space">初始化档案</span>
-        <div className="cc-row cs-steps">{['选择会话','本机蒸馏','确认档案'].map((s,i)=><span key={s} className={i===(stage==='review'||stage==='saved'?2:stage==='run'?1:0)?'cs-active':''}>{i+1}　{s}</span>)}</div>
+      <header className="cc-row cs-head"><Icon i="shield"/><b className="cc-space">创建自己的数字分身-初始化</b>
+        <div className="cc-row cs-steps">{['选择会话','生成草稿','确认档案'].map((s,i)=><span key={s} className={i===(stage==='review'||stage==='saved'?2:stage==='run'?1:0)?'cs-active':''}>{i+1}　{s}</span>)}</div>
         <Tool name="关闭初始化" i="close" onClick={exitSafe}/></header>
       {error&&<div className="cc-error" role="alert">{error}</div>}
       {intro&&<div className="cs-intro">
@@ -136,7 +136,7 @@ export function initializeUI(React,Icon,Tool){
         {profile?.text?<><p>{new Date(profile.updated).toLocaleDateString('zh-CN')} · 来自 {profile.count} 段会话 · 仅用于私下起草</p>
           <div className="cs-result">{profile.text}</div></>:<p>选择想让 Chief 学习的工作对话，提炼你的职责、协作习惯和表达偏好。</p>}
         <div className="cs-tips">
-          <b>由你决定从哪些会话学习</b><p>点击扫描后，读取 DSH 主机上的会话目录，以及 Codex、Claude Code、OpenClaw、OMP 的索引和日志开头（可能含对话片段）。仅预览或蒸馏你选定的会话。</p>
+          <b>由你决定从哪些会话学习</b><p>点击扫描后，读取 DSH 主机上的会话目录，以及 Codex、Claude Code、OpenClaw、OMP 的索引和日志开头（可能含对话片段）。只有你选定的会话才会用于生成档案。</p>
           <b>私人会话始终跳过</b><p>标记保存在本机。其他会话默认不勾选，批量选择不会覆盖私人标记。</p>
           <b>档案仅供本人使用</b><p>记录与档案不上传团队服务器。保存前可修改，不会更改公开问答或自动代答权限。</p>
         </div>
@@ -145,7 +145,7 @@ export function initializeUI(React,Icon,Tool){
           {profile?.text&&<button className="cs-remove" onClick={forget}>清除档案</button>}</div>
       </div>}
       {stage==='choose'&&<>
-        <div className="cs-bar cc-row"><div className="cc-space"><h2>选择用于蒸馏的会话</h2><p>按来源或工作区批量选择，也可以逐条勾选。</p></div>
+        <div className="cs-bar cc-row"><div className="cc-space"><h2>选择让分身学习的会话</h2><p>按来源或工作区批量选择，也可以逐条勾选。</p></div>
           <button className="cc-outline" disabled={busy} onClick={scan}>重新扫描</button></div>
         <div className="cs-columns">
           <nav className="cs-nav"><div className="cs-kicker">会话来源</div>
@@ -180,8 +180,8 @@ export function initializeUI(React,Icon,Tool){
         <footer className="cs-foot cc-row">
           <div className="cc-space"><b>已选 {countLabel}</b><small>{mode==='model'?'仅发送给 DSH 主机的本地模型':'本机摘录自述和偏好，不调用模型'} · 每段最多 6,000 字</small></div>
           <button disabled={!n} onClick={()=>choose(new Set())}>清空选择</button>
-          <select value={mode} aria-label="蒸馏方式" onChange={e=>method(e.target.value)}><option value="notes">本机摘录</option><option value="model" disabled={!profile?.model}>{profile?.model?'本地模型':'模型未配置'}</option></select>
-          <button className="cc-primary" disabled={busy||!n} onClick={generate}>开始蒸馏</button>
+          <select value={mode} aria-label="档案生成方式" onChange={e=>method(e.target.value)}><option value="notes">本机摘录</option><option value="model" disabled={!profile?.model}>{profile?.model?'本地模型':'模型未配置'}</option></select>
+          <button className="cc-primary" disabled={busy||!n} onClick={generate}>生成档案草稿</button>
         </footer>
       </>}
       {stage==='run'&&<div className="cs-intro"><h2>正在本机整理</h2><p>{progress} / {n} 段会话</p>

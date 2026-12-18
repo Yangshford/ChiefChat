@@ -1,6 +1,6 @@
 {
   "name": "@yangyuchen/chiefchat",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "description": "ChiefChat · 内网同事单聊、群聊、附件与受限接待",
   "keywords": [

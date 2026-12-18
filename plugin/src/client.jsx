@@ -118,7 +118,7 @@ window.__ModuleLoader__.load({id,factory(require){
     const [share,toggle]=useState(db.shareGroup)
     const save=()=>run(async()=>{await api('chief',{rules,shareGroup:share});await store.refresh();set({side:''})})
     return <div className="cc-stack">
-      <button className="cc-outline" onClick={()=>set({side:'studio'})}>初始化 Chief · 本机档案</button>
+      <button className="cc-outline" onClick={()=>set({side:'studio'})}>创建自己的数字分身-初始化</button>
       <div className="cc-note"><b>只回答你批准的问题</b><p>问题完全匹配时，Chief 才能发送下方答案。无法操作电脑、读取私人 Bot 或处理附件。</p></div>
       <label className="cc-row"><input type="checkbox" checked={share} onChange={e=>toggle(e.target.checked)}/>允许群内点名时使用</label>
       {rules.map((r,i)=><div key={i} className="cc-rule cc-stack">
@@ -316,7 +316,7 @@ window.__ModuleLoader__.load({id,factory(require){
         {data&&offline&&<div className="cc-error">与服务断开，正在重连…</div>}
         {!data?<Login/>:current?<Thread key={current.id} db={data} r={current}/>:<div className="cc-empty">
           <span className="cc-logo"><Icon i="group"/></span><h2>你好，{data.name}</h2><p>从通讯录选择一位同事，或创建工作群。</p>
-          <button className="cc-primary" onClick={()=>show({side:'person'})}>选择同事</button><button className="cc-outline" onClick={()=>show({side:'studio'})}>初始化 Chief</button></div>}
+          <button className="cc-primary" onClick={()=>show({side:'person'})}>选择同事</button><button className="cc-outline" onClick={()=>show({side:'studio'})}>创建自己的数字分身-初始化</button></div>}
       </div>
       {setup&&<Setup db={data}/>}
       {data&&!setup&&side&&side!=='private'&&<aside className="cc-aside"><div className="cc-row cc-top"><b className="cc-space">{{chief:'Chief 接待设置',person:'发起单聊',group:'创建群聊'}[side]}</b>

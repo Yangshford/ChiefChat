@@ -22,7 +22,7 @@ export function studio(ctx,{folder=directory(),scan=catalog,model}={}){
       return state
     }catch(e){
       if(e.code==='ENOENT')return {private:[],profiles:{}}
-      fail('无法读取本机隐私设置，已暂停蒸馏')
+      fail('无法读取本机隐私设置，已暂停初始化')
     }
   }
   function save(state){
