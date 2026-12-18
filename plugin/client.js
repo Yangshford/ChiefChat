@@ -1,4 +1,262 @@
 (() => {
+  // plugin/src/selection.js
+  function counts(rows, selected) {
+    let total = 0, on = 0;
+    for (const row of rows) if (!row.private) {
+      total++;
+      if (selected.has(row.id)) on++;
+    }
+    return { total, on, all: !!total && total === on, some: on > 0 && on < total };
+  }
+  function change(rows, selected, on) {
+    const next = new Set(selected);
+    for (const r of rows) {
+      if (r.private || !on) next.delete(r.id);
+      else next.add(r.id);
+    }
+    return next;
+  }
+  function match(rows, query, view, selected) {
+    const s = query.trim().toLowerCase();
+    return rows.filter((r) => (!s || [r.kind, r.workspace, r.title].join(" ").toLowerCase().includes(s)) && (view === "all" || (view === "private" ? r.private : selected.has(r.id) && !r.private)));
+  }
+  function groups(rows) {
+    const sets = /* @__PURE__ */ new Map();
+    for (const row of rows) {
+      const key = JSON.stringify([row.kind, row.workspace]);
+      if (!sets.has(key)) sets.set(key, { key, kind: row.kind, workspace: row.workspace, rows: [] });
+      sets.get(key).rows.push(row);
+    }
+    return [...sets.values()];
+  }
+  function combine(parts) {
+    const freq = /* @__PURE__ */ new Map();
+    for (const part of parts) {
+      const lines2 = new Set(part.split("\n").map((s) => s.trim()).filter(Boolean));
+      for (const line of lines2) freq.set(line, (freq.get(line) || 0) + 1);
+    }
+    const lines = [...freq.keys()];
+    if (lines.join("\n").length <= 4e3) return { text: lines.join("\n"), omitted: 0 };
+    lines.sort((a, b) => freq.get(b) - freq.get(a));
+    let text = "", omitted = 0;
+    for (const line of lines) {
+      const next = text ? text + "\n" + line : line;
+      if (next.length <= 4e3) text = next;
+      else omitted++;
+    }
+    return { text, omitted };
+  }
+
+  // plugin/src/studio.jsx
+  function initializeUI(React, Icon, Tool) {
+    const { useEffect, useRef, useState } = React;
+    const logos = { "DSH": "D", "Codex": "C", "Claude Code": "A", "OpenClaw": "O", "OMP": "π" };
+    const short = (path) => path.split(/[\\/]/).filter(Boolean).at(-1) || path;
+    function Check({ label, rows, selected, pick }) {
+      const { total, all, some } = counts(rows, selected);
+      return /* @__PURE__ */ React.createElement(
+        "input",
+        {
+          type: "checkbox",
+          "aria-label": label,
+          checked: all,
+          disabled: !total,
+          "aria-checked": some ? "mixed" : all,
+          ref: (e) => {
+            if (e) e.indeterminate = some;
+          },
+          onChange: (e) => pick(rows, e.target.checked)
+        }
+      );
+    }
+    function Mark({ locked }) {
+      return /* @__PURE__ */ React.createElement("svg", { width: "15", height: "15", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "1.8", strokeLinecap: "round" }, /* @__PURE__ */ React.createElement("rect", { width: "15", height: "11", x: "4.5", y: "10", rx: "2.5" }), /* @__PURE__ */ React.createElement("path", { d: locked ? "M7.5 10V7a4.5 4.5 0 0 1 9 0v3" : "M7.5 10V7a4.5 4.5 0 0 1 9 0" }), /* @__PURE__ */ React.createElement("path", { d: "M12 14v3" }));
+    }
+    function Workspace({ group: g, selected, pick, preview, lock, busy }) {
+      const [open, expand] = useState(true);
+      const [limit, more] = useState(50);
+      const { rows, workspace, kind } = g;
+      const n = counts(rows, selected);
+      return /* @__PURE__ */ React.createElement("div", { className: "cs-group" }, /* @__PURE__ */ React.createElement("div", { className: "cc-row cs-groupbar" }, /* @__PURE__ */ React.createElement(Check, { label: "选择工作区 " + workspace, ...{ rows, selected, pick } }), /* @__PURE__ */ React.createElement("button", { className: "cc-row cc-space", title: workspace, "aria-expanded": open, onClick: () => expand(!open) }, /* @__PURE__ */ React.createElement(Icon, { i: "down" }), /* @__PURE__ */ React.createElement("b", { className: "cs-title" }, short(workspace)), /* @__PURE__ */ React.createElement("small", null, kind, " · ", workspace)), /* @__PURE__ */ React.createElement("small", null, n.on, " / ", n.total)), open && rows.slice(0, limit).map((r) => /* @__PURE__ */ React.createElement("div", { key: r.id, className: "cs-entry cc-row" + (r.private ? " cs-locked" : selected.has(r.id) ? " cs-on" : "") }, /* @__PURE__ */ React.createElement(Check, { label: "选择会话 " + r.title, rows: [r], ...{ selected, pick } }), /* @__PURE__ */ React.createElement("button", { className: "cc-space cs-topic", title: r.title, disabled: r.private, onClick: () => pick([r], !selected.has(r.id)) }, r.title), /* @__PURE__ */ React.createElement("small", { className: "cs-date" }, r.time ? new Date(r.time).toLocaleDateString("zh-CN") : ""), !r.private && /* @__PURE__ */ React.createElement("button", { className: "cs-preview", onClick: () => preview(r), disabled: busy }, "预览"), /* @__PURE__ */ React.createElement(
+        "button",
+        {
+          className: "cs-private",
+          disabled: busy,
+          title: r.private ? "解除私人标记，仍保持未选" : "标为私人，后续全选将跳过",
+          "aria-label": (r.private ? "解除私人 " : "标为私人 ") + r.title,
+          onClick: () => lock(r)
+        },
+        /* @__PURE__ */ React.createElement(Mark, { locked: r.private }),
+        r.private ? "已排除" : "私人"
+      ))), open && rows.length > limit && /* @__PURE__ */ React.createElement("button", { onClick: () => more(limit + 50) }, "再显示 50 条 · 剩余 ", rows.length - limit));
+    }
+    return function Studio({ rpc, exit, sessions }) {
+      const [stage, step] = useState("intro"), [profile, update] = useState(null);
+      const [all, setAll] = useState([]), [kind, focus] = useState("全部"), [sources, setSources] = useState([]);
+      const [query, search] = useState(""), [view, filter] = useState("all"), [selected, choose] = useState(/* @__PURE__ */ new Set());
+      const [mode, method] = useState("notes"), [busy, doing] = useState(false), [error, fail] = useState("");
+      const [omitted, setOmitted] = useState(0);
+      const [sample, peek] = useState(null), [progress, show] = useState(0), [summary, edit] = useState(""), [report, record] = useState([]);
+      const key = useRef(""), abort = useRef(null);
+      const call = (fn, data = {}) => rpc(fn, { ...data, key: key.current }, abort.current?.signal);
+      const job = async (fn) => {
+        if (busy) return;
+        const run = new AbortController();
+        abort.current = run;
+        doing(true);
+        fail("");
+        try {
+          await fn(run.signal);
+        } catch (e) {
+          if (!run.signal.aborted) fail(e.message || "操作中断，请重试");
+        } finally {
+          if (abort.current === run) {
+            abort.current = null;
+            doing(false);
+          }
+        }
+      };
+      useEffect(() => {
+        job(async () => update(await call("profile")));
+        return () => {
+          abort.current?.abort();
+          if (key.current) rpc("close", { key: key.current }).catch(() => {
+          });
+        };
+      }, []);
+      const rows = all.filter((r) => kind === "全部" || r.kind === kind);
+      const visible = match(rows, query, view, selected);
+      const chosen = all.filter((r) => !r.private && selected.has(r.id));
+      const locked = all.filter((r) => r.private).length;
+      const n = chosen.length;
+      const pick = (items, on) => choose((prev) => change(items, prev, on));
+      const reset = () => {
+        search("");
+        filter("all");
+        focus("全部");
+        peek(null);
+      };
+      const scan = () => job(async (signal) => {
+        if (key.current) await call("close");
+        const init = await call("start");
+        key.current = init.key;
+        reset();
+        setAll([]);
+        choose(/* @__PURE__ */ new Set());
+        record([]);
+        edit("");
+        setSources(init.kinds.map((kind2) => ({ kind: kind2, status: "扫描中" })));
+        method(init.model ? "model" : "notes");
+        step("choose");
+        const results = await Promise.all(init.kinds.map(async (k) => {
+          const { rows: rows2, status } = await call("list", { kind: k });
+          if (k === "DSH") {
+            const byId = sessions?.list?.getSnapshot()?.byId || {};
+            for (const r of rows2) {
+              const meta = byId[r.session];
+              if (meta?.title) r.title = meta.title;
+              if (meta?.updatedAt) r.time = meta.updatedAt;
+            }
+          }
+          if (!signal.aborted) setSources((old) => old.map((s) => s.kind === k ? { kind: k, status } : s));
+          return rows2;
+        }));
+        const items = results.flat();
+        setAll(items);
+      });
+      const privacy = (row) => job(async () => {
+        if (!row.private && row.included && !window.confirm("标为私人会清除这台主机上所有引用此会话的 Chief 档案，之后可重新生成。继续吗？")) return;
+        peek(null);
+        const result = await call("privacy", { id: row.id, locked: !row.private });
+        setAll((prev) => prev.map((r) => r.id === row.id ? { ...r, private: !r.private, included: false } : r));
+        pick([row], false);
+        if (result.invalidated) {
+          update(await call("profile"));
+          fail("已清除引用这段私人会话的本机档案。");
+        }
+      });
+      const preview = (r) => job(async () => peek({ row: r, text: (await call("preview", { id: r.id })).text }));
+      const generate = () => job(async (signal) => {
+        step("run");
+        show(0);
+        peek(null);
+        try {
+          await call("reset");
+        } catch (e) {
+          if (!signal.aborted) step("choose");
+          throw e;
+        }
+        const logs = [], parts = [];
+        for (const r of chosen) {
+          if (signal.aborted) return;
+          try {
+            const result = await call("extract", { id: r.id, mode });
+            if (result.text) parts.push(result.text);
+            logs.push({ row: r, reason: result.skip });
+          } catch (e) {
+            if (signal.aborted) return;
+            logs.push({ row: r, reason: e.message });
+          }
+          show(logs.length);
+        }
+        if (signal.aborted) return;
+        record(logs);
+        const draft = combine(parts);
+        edit(draft.text);
+        setOmitted(draft.omitted);
+        step("review");
+      });
+      const back = () => {
+        abort.current?.abort();
+        doing(false);
+        step("choose");
+        edit("");
+        record([]);
+        fail("");
+      };
+      const save = () => job(async () => {
+        await call("save", { text: summary });
+        key.current = "";
+        update(await call("profile"));
+        step("saved");
+      });
+      const forget = () => job(async () => {
+        if (window.confirm("清除本机的 Chief 档案？私人排除名单会保留。")) {
+          await call("forget");
+          update(await call("profile"));
+        }
+      });
+      const intro = stage === "intro" || stage === "saved";
+      const tabs = [["all", "全部"], ["picked", "已选"], ["private", "私人"]];
+      const ok = report.filter((x) => !x.reason).length;
+      const countLabel = n + " 段会话 · " + groups(chosen).length + " 个工作区";
+      const exitSafe = () => {
+        if (stage === "run" || stage === "review") {
+          if (!window.confirm("退出会丢弃尚未保存的草稿，是否继续？")) return;
+        }
+        exit();
+      };
+      return /* @__PURE__ */ React.createElement("div", { className: "cc cs", onKeyDown: (e) => {
+        e.stopPropagation();
+        if (e.key === "Escape") {
+          if (sample) peek(null);
+          else exitSafe();
+        }
+      } }, /* @__PURE__ */ React.createElement("header", { className: "cc-row cs-head" }, /* @__PURE__ */ React.createElement(Icon, { i: "shield" }), /* @__PURE__ */ React.createElement("b", null, "我的 Chief"), /* @__PURE__ */ React.createElement("span", { className: "cs-slash" }, "/"), /* @__PURE__ */ React.createElement("span", { className: "cc-space" }, "初始化档案"), /* @__PURE__ */ React.createElement("div", { className: "cc-row cs-steps" }, ["选择会话", "本机蒸馏", "确认档案"].map((s, i) => /* @__PURE__ */ React.createElement("span", { key: s, className: i === (stage === "review" || stage === "saved" ? 2 : stage === "run" ? 1 : 0) ? "cs-active" : "" }, i + 1, "　", s))), /* @__PURE__ */ React.createElement(Tool, { name: "关闭初始化", i: "close", onClick: exitSafe })), error && /* @__PURE__ */ React.createElement("div", { className: "cc-error", role: "alert" }, error), intro && /* @__PURE__ */ React.createElement("div", { className: "cs-intro" }, /* @__PURE__ */ React.createElement("span", { className: "cc-logo" }, /* @__PURE__ */ React.createElement(Icon, { i: "shield" })), /* @__PURE__ */ React.createElement("h2", null, profile?.text ? stage === "saved" ? "Chief 档案已保存" : "我的本机档案" : "让 Chief 了解你的工作"), profile?.text ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", null, new Date(profile.updated).toLocaleDateString("zh-CN"), " · 来自 ", profile.count, " 段会话 · 仅用于私下起草"), /* @__PURE__ */ React.createElement("div", { className: "cs-result" }, profile.text)) : /* @__PURE__ */ React.createElement("p", null, "选择想让 Chief 学习的工作对话，提炼你的职责、协作习惯和表达偏好。"), /* @__PURE__ */ React.createElement("div", { className: "cs-tips" }, /* @__PURE__ */ React.createElement("b", null, "由你决定从哪些会话学习"), /* @__PURE__ */ React.createElement("p", null, "点击扫描后，读取 DSH 主机上的会话目录，以及 Codex、Claude Code、OpenClaw、OMP 的索引和日志开头（可能含对话片段）。仅预览或蒸馏你选定的会话。"), /* @__PURE__ */ React.createElement("b", null, "私人会话始终跳过"), /* @__PURE__ */ React.createElement("p", null, "标记保存在本机。其他会话默认不勾选，批量选择不会覆盖私人标记。"), /* @__PURE__ */ React.createElement("b", null, "档案仅供本人使用"), /* @__PURE__ */ React.createElement("p", null, "记录与档案不上传团队服务器。保存前可修改，不会更改公开问答或自动代答权限。")), /* @__PURE__ */ React.createElement("div", { className: "cc-row" }, /* @__PURE__ */ React.createElement("button", { className: "cc-primary", disabled: busy || !profile, onClick: scan }, profile?.text ? "重新选择会话" : "扫描本机会话"), /* @__PURE__ */ React.createElement("button", { onClick: exitSafe }, profile?.text ? "完成" : "稍后设置"), profile?.text && /* @__PURE__ */ React.createElement("button", { className: "cs-remove", onClick: forget }, "清除档案"))), stage === "choose" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "cs-bar cc-row" }, /* @__PURE__ */ React.createElement("div", { className: "cc-space" }, /* @__PURE__ */ React.createElement("h2", null, "选择用于蒸馏的会话"), /* @__PURE__ */ React.createElement("p", null, "按来源或工作区批量选择，也可以逐条勾选。")), /* @__PURE__ */ React.createElement("button", { className: "cc-outline", disabled: busy, onClick: scan }, "重新扫描")), /* @__PURE__ */ React.createElement("div", { className: "cs-columns" }, /* @__PURE__ */ React.createElement("nav", { className: "cs-nav" }, /* @__PURE__ */ React.createElement("div", { className: "cs-kicker" }, "会话来源"), ["全部", ...sources.map((s) => s.kind)].map((k, i) => {
+        const list = all.filter((r) => k === "全部" || r.kind === k), stat = counts(list, selected);
+        return /* @__PURE__ */ React.createElement("div", { key: k, className: "cc-row cs-source" + (kind === k ? " cs-current" : "") }, /* @__PURE__ */ React.createElement(Check, { label: "全选来源 " + k, rows: list, ...{ selected, pick } }), /* @__PURE__ */ React.createElement("button", { className: "cc-row cc-space", "aria-pressed": kind === k, onClick: () => {
+          focus(k);
+          filter("all");
+          search("");
+          peek(null);
+        } }, /* @__PURE__ */ React.createElement("span", { className: "cs-sign cs-sign" + i }, logos[k] || "Σ"), /* @__PURE__ */ React.createElement("span", { className: "cc-space" }, i ? k : "全部来源", i > 0 && sources[i - 1].status && /* @__PURE__ */ React.createElement("small", null, sources[i - 1].status)), /* @__PURE__ */ React.createElement("small", null, stat.on ? stat.on + "/" : "", stat.total)));
+      }), /* @__PURE__ */ React.createElement("div", { className: "cs-privacy" }, /* @__PURE__ */ React.createElement(Mark, { locked: true }), /* @__PURE__ */ React.createElement("b", null, locked, " 段私人会话"), /* @__PURE__ */ React.createElement("p", null, "左侧勾选整个来源，不受搜索限制。计数不含私人会话。"))), /* @__PURE__ */ React.createElement("div", { className: "cs-list" }, /* @__PURE__ */ React.createElement("div", { className: "cs-filters" }, /* @__PURE__ */ React.createElement("input", { type: "search", "aria-label": "搜索工作区或会话", placeholder: "搜索工作区或会话", value: query, onChange: (e) => search(e.target.value) }), /* @__PURE__ */ React.createElement("div", { className: "cc-row" }, /* @__PURE__ */ React.createElement("span", { className: "cc-space" }, /* @__PURE__ */ React.createElement("button", { disabled: !counts(visible, selected).total, onClick: () => pick(visible, !counts(visible, selected).all) }, counts(visible, selected).all ? "取消当前选择" : "全选当前结果")), tabs.map(([key2, label]) => /* @__PURE__ */ React.createElement("button", { key: key2, "aria-pressed": key2 === view, onClick: () => filter(key2) }, label, " ", match(rows, query, key2, selected).length)))), /* @__PURE__ */ React.createElement("div", { className: "cs-scroll", key: kind + view + query }, !visible.length && /* @__PURE__ */ React.createElement("div", { className: "cs-blank" }, busy ? "正在读取会话目录…" : all.length ? "当前筛选下没有会话" : "没有找到支持的会话，请检查 DSH 主机上的来源目录。"), groups(visible).map((g) => /* @__PURE__ */ React.createElement(Workspace, { key: g.key, group: g, ...{ selected, pick, preview, busy }, lock: privacy }))), sample && /* @__PURE__ */ React.createElement("div", { className: "cs-sample" }, /* @__PURE__ */ React.createElement("div", { className: "cc-row" }, /* @__PURE__ */ React.createElement("b", { className: "cc-space" }, "本人文本预览 · ", sample.row.title), /* @__PURE__ */ React.createElement(Tool, { name: "关闭预览", i: "close", onClick: () => peek(null) })), /* @__PURE__ */ React.createElement("p", null, sample.text)))), /* @__PURE__ */ React.createElement("footer", { className: "cs-foot cc-row" }, /* @__PURE__ */ React.createElement("div", { className: "cc-space" }, /* @__PURE__ */ React.createElement("b", null, "已选 ", countLabel), /* @__PURE__ */ React.createElement("small", null, mode === "model" ? "仅发送给 DSH 主机的本地模型" : "本机摘录自述和偏好，不调用模型", " · 每段最多 6,000 字")), /* @__PURE__ */ React.createElement("button", { disabled: !n, onClick: () => choose(/* @__PURE__ */ new Set()) }, "清空选择"), /* @__PURE__ */ React.createElement("select", { value: mode, "aria-label": "蒸馏方式", onChange: (e) => method(e.target.value) }, /* @__PURE__ */ React.createElement("option", { value: "notes" }, "本机摘录"), /* @__PURE__ */ React.createElement("option", { value: "model", disabled: !profile?.model }, profile?.model ? "本地模型" : "模型未配置")), /* @__PURE__ */ React.createElement("button", { className: "cc-primary", disabled: busy || !n, onClick: generate }, "开始蒸馏"))), stage === "run" && /* @__PURE__ */ React.createElement("div", { className: "cs-intro" }, /* @__PURE__ */ React.createElement("h2", null, "正在本机整理"), /* @__PURE__ */ React.createElement("p", null, progress, " / ", n, " 段会话"), /* @__PURE__ */ React.createElement("progress", { max: n, value: progress }), /* @__PURE__ */ React.createElement("p", null, chosen[progress]?.title), /* @__PURE__ */ React.createElement("button", { className: "cc-outline", onClick: back }, "停止并返回")), stage === "review" && /* @__PURE__ */ React.createElement("div", { className: "cs-intro" }, /* @__PURE__ */ React.createElement("h2", null, "核对 Chief 的本机档案"), /* @__PURE__ */ React.createElement("p", null, "提取 ", ok, " 段，跳过 ", n - ok, " 段。请删除不准确或敏感的信息，再确认保存。"), omitted > 0 && /* @__PURE__ */ React.createElement("p", null, "草稿已优先保留重复出现的内容，有 ", omitted, " 条摘录因长度限制未写入。可以返回缩小范围后重试。"), /* @__PURE__ */ React.createElement("details", { open: !ok }, /* @__PURE__ */ React.createElement("summary", null, "查看处理明细"), /* @__PURE__ */ React.createElement("div", { className: "cs-log" }, report.map(({ row, reason }) => /* @__PURE__ */ React.createElement("p", { key: row.id }, row.kind, " · ", row.title, "　", reason || "已提取")))), /* @__PURE__ */ React.createElement("textarea", { "aria-label": "档案草稿", rows: 10, value: summary, onChange: (e) => edit(e.target.value), placeholder: "未提取到本人自述，请返回调整选择或配置本机模型。" }), /* @__PURE__ */ React.createElement("small", null, summary.length > 4e3 ? "请精简至 4000 字内再保存。" : "", summary.length, " / 4000 字 · 仅保存在本机，重新保存将替换上一版。"), /* @__PURE__ */ React.createElement("div", { className: "cc-row" }, /* @__PURE__ */ React.createElement("button", { onClick: back }, "返回选择"), /* @__PURE__ */ React.createElement("button", { className: "cc-primary", disabled: busy || !ok || !summary.trim() || summary.length > 4e3, onClick: save }, "确认保存到本机"))));
+    };
+  }
+
+  // plugin/src/studio.css
+  var studio_default = ".cc.cs{display:flex;flex:1;flex-direction:column;min-height:0;width:100%;height:100%;color:var(--ink);background:var(--base);min-width:0;container:studio / inline-size;overflow:hidden}\n.cc.cs .cs-head,.cc.cs .cs-foot{flex:none;padding:14px 24px;border-bottom:1px solid var(--line);gap:12px}\n.cc.cs .cs-head>svg,.cc .cc-init,.cc.cs .cs-active,.cc.cs .cs-filters button[aria-pressed=true]{color:var(--accent)}\n.cs-slash{color:var(--muted)}\n.cc.cs .cs-steps{font-size:13px;gap:22px;margin-right:18px;color:var(--muted)}\n.cc.cs .cs-active{font-weight:600}\n.cs-intro{width:min(620px,92%);overflow-y:auto;margin:auto;padding:28px 12px;display:flex;flex-direction:column;gap:15px;scrollbar-width:thin}\n.cs-intro>*{flex:none}\n.cs-intro h2,.cs-bar h2{font-size:22px;letter-spacing:-.4px;font-weight:600}\n.cs-tips{border:1px solid var(--line);padding:18px 22px;border-radius:14px}\n.cs-tips p{font-size:13px;margin-top:5px;line-height:1.7}\n.cs-tips b{display:block}\n.cs-tips p+b{margin-top:15px}\n.cs-result,.cs-log{font-size:14px;line-height:1.75;overflow:auto;max-height:215px;border-radius:12px;padding:16px;background:var(--wash);white-space:pre-wrap;overflow-wrap:anywhere}\n.cs-intro textarea,.cs-filters input{display:block;width:100%;font:inherit;padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--wash);color:var(--ink);outline-color:var(--a);resize:vertical}\n.cs-intro progress{accent-color:var(--a);width:100%;height:10px}\n.cs-intro summary{cursor:pointer}\n.cc.cs .cs-remove{color:#d46354;margin-left:auto}\n.cc.cs .cs-bar{padding:22px 30px 18px}\n.cs-bar p{font-size:13px;margin-top:4px}\n.cs-columns{display:grid;grid-template-columns:minmax(198px,24%) 1fr;overflow:hidden;flex:1;min-height:0;margin:0 28px 20px;border:1px solid var(--line);border-radius:16px}\n.cs-nav{display:flex;flex-direction:column;gap:4px;overflow:auto;padding:18px 12px;border-right:1px solid var(--line);background:color-mix(in srgb,var(--ink) 2%,transparent)}\n.cs-kicker{font-size:12px;margin:0 10px 10px;color:var(--muted);font-weight:600}\n.cs input[type=checkbox]{width:15px;height:15px;flex:none;accent-color:var(--a);cursor:pointer;margin:0}\n.cs input[type=checkbox]:disabled{cursor:default;opacity:.4}\n.cc.cs .cs-source{padding:0 10px;border-radius:9px;gap:9px}\n.cc.cs .cs-source:first-of-type{margin-bottom:6px}\n.cc.cs .cs-source button{padding:9px 0;min-height:44px;gap:9px;font-size:14px}\n.cc.cs .cs-source button:hover{background:transparent}\n.cs-source:hover{background:var(--wash)}\n.cs-source.cs-current,.cs-filters button[aria-pressed=true]{background:var(--soft)}\n.cs-source.cs-current button{font-weight:600}\n.cs-sign{display:grid;place-items:center;width:25px;height:25px;flex:none;border-radius:8px;font-size:13px;font-weight:600;color:var(--accent);background:var(--soft)}\n.cs-sign2{color:var(--ink);background:var(--wash)}\n.cs-sign3,.cs-sign4{background:#e9825222;color:#d17540}\n.cs-sign3{font-size:15px}\n.cs-sign4{color:#cd5956;background:#d858581c}\n.cs-sign5{color:#339d87;background:#39ad9521}\n.cs-privacy{margin-top:auto;font-size:12px;padding:20px 9px 4px;color:var(--muted)}\n.cs-privacy svg{display:inline;vertical-align:middle;margin-right:5px}\n.cs-privacy p{margin-top:5px}\n.cs-list{display:flex;flex-direction:column;min-height:0;min-width:0}\n.cs-filters{padding:16px 18px 9px;display:flex;flex-direction:column;gap:10px}\n.cc.cs .cs-filters input{padding:8px 12px}\n.cs-filters .cc-space button{color:var(--accent)}\n.cc.cs .cs-filters button{padding:4px 9px}\n.cs-scroll{overflow:auto;flex:1;scrollbar-width:thin}\n.cs-blank{text-align:center;padding:56px 12px;color:var(--muted)}\n.cs-group{padding:0 16px;margin-bottom:10px}\n.cc.cs .cs-groupbar{gap:9px;background:var(--wash);border-radius:9px;padding:4px 12px}\n.cc.cs .cs-groupbar button{padding:6px 0}\n.cs-groupbar .cs-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:55%}\n.cs-groupbar .cc-space svg{width:14px}\n.cs-groupbar button[aria-expanded=false] svg{transform:rotate(-90deg)}\n.cs-groupbar small{font-weight:400;min-width:0}\n.cs-groupbar>small{flex:none}\n.cc.cs .cs-entry{min-height:45px;gap:9px;padding:3px 8px 3px 34px;border-bottom:1px solid var(--line)}\n.cc.cs .cs-entry:last-child{border-bottom:0}\n.cc.cs .cs-entry .cs-topic{justify-content:start;display:block;padding:6px 0;font-size:14px}\n.cc.cs .cs-entry.cs-on .cs-topic{color:var(--accent)}\n.cc.cs .cs-entry .cs-topic:hover{background:none}\n.cc.cs .cs-entry .cs-date{min-width:72px;text-align:right}\n.cc.cs .cs-entry .cs-private,.cc.cs .cs-entry .cs-preview{font-size:12px;padding:5px;color:var(--muted)}\n.cc.cs .cs-entry.cs-locked .cs-private{color:var(--ink);background:var(--wash)}\n.cs-sample{padding:12px 20px 16px;border-top:1px solid var(--line);max-height:35%;overflow:auto}\n.cs-sample p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}\n.cc.cs .cs-foot{border-top:1px solid var(--line);border-bottom:0;padding:16px 28px}\n.cc.cs .cs-foot select{max-width:115px}\n@container studio (max-width:800px){\n  .cc.cs .cs-steps,.cs-date,.cs-privacy,.cs-kicker{display:none}\n  .cs-columns{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr);margin:0 12px 12px}\n  .cs-nav{flex-direction:row;overflow-x:auto;padding:6px 8px;border-right:0;border-bottom:1px solid var(--line)}\n  .cs-source{flex:none}\n  .cc.cs .cs-bar,.cc.cs .cs-foot{padding:12px 16px;gap:5px}\n  .cc.cs .cs-entry{padding-left:14px}\n  .cs-foot{flex-wrap:wrap}\n  .cs-foot .cc-space{flex-basis:100%}\n}\n@container studio (max-width:480px){\n  .cc.cs .cs-head{padding:9px}\n  .cs-group{padding-inline:6px}\n  .cc.cs .cs-entry{gap:5px;padding:2px 5px}\n  .cc.cs .cs-filters{padding:9px}\n  .cc.cs .cs-filters .cc-row{flex-wrap:wrap;gap:3px}\n  .cc.cs .cs-filters button{padding-inline:4px}\n  .cs-bar p{display:none}\n  .cs-bar h2{font-size:17px}\n}\n";
+
   // plugin/src/service.js
   var ID = "chiefchat.endpoint";
   function endpoint() {
@@ -66,6 +324,7 @@
       api,
       set,
       logout,
+      origin: () => base,
       get: () => state,
       subscribe(fn) {
         subs.add(fn);
@@ -153,6 +412,16 @@
     function Avatar({ text, group }) {
       return /* @__PURE__ */ React.createElement("span", { className: "cc-avatar" + (group ? " cc-team" : "") }, group ? /* @__PURE__ */ React.createElement(Icon, { i: "group" }) : Array.from(text)[0]);
     }
+    const Studio = initializeUI(React, Icon, Tool);
+    const identity = (db) => JSON.stringify([store.origin(), db.me]);
+    function Setup({ db }) {
+      const rpc = async (method, params, signal) => {
+        const result = await ctx.get("connection").rpc.call("/chiefchat-local", method, { ...params, account: identity(db) }, signal || AbortSignal.timeout(7e4));
+        if (!result.ok) throw Error(result.error.message || "本机组件不可用，请重新启用插件。");
+        return result.value;
+      };
+      return /* @__PURE__ */ React.createElement(Studio, { sessions: ctx.get("sessions"), rpc, exit: () => set({ side: "" }) });
+    }
     function Sidebar() {
       const { data, room, offline } = useChat();
       const [fold, setFold] = useState({});
@@ -216,10 +485,10 @@
         await store.refresh();
         set({ side: "" });
       });
-      return /* @__PURE__ */ React.createElement("div", { className: "cc-stack" }, /* @__PURE__ */ React.createElement("div", { className: "cc-note" }, /* @__PURE__ */ React.createElement("b", null, "只回答你批准的问题"), /* @__PURE__ */ React.createElement("p", null, "问题完全匹配时，Chief 才能发送下方答案。无法操作电脑、读取私人 Bot 或处理附件。")), /* @__PURE__ */ React.createElement("label", { className: "cc-row" }, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: share, onChange: (e) => toggle(e.target.checked) }), "允许群内点名时使用"), rules.map((r, i) => /* @__PURE__ */ React.createElement("div", { key: i, className: "cc-rule cc-stack" }, /* @__PURE__ */ React.createElement("div", { className: "cc-row" }, /* @__PURE__ */ React.createElement("b", { className: "cc-space" }, "公开问答 ", i + 1), /* @__PURE__ */ React.createElement("button", { onClick: () => edit(rules.filter((_, n) => n !== i)) }, "移除")), /* @__PURE__ */ React.createElement("label", null, "问题", /* @__PURE__ */ React.createElement("input", { value: r.q, maxLength: 200, onChange: (e) => edit(rules.map((v, n) => n === i ? { ...v, q: e.target.value } : v)) })), /* @__PURE__ */ React.createElement("label", null, "允许发送的答复", /* @__PURE__ */ React.createElement("textarea", { rows: 3, maxLength: 1200, value: r.a, onChange: (e) => edit(rules.map((v, n) => n === i ? { ...v, a: e.target.value } : v)) })))), /* @__PURE__ */ React.createElement("button", { className: "cc-outline", disabled: rules.length >= 40, onClick: () => edit([...rules, { q: "", a: "" }]) }, "＋ 添加问答"), /* @__PURE__ */ React.createElement("small", null, "问答保存在团队服务器，适用于所有同事。保存将暂停所有会话的自动代答。仅填写可以公开的内容。"), /* @__PURE__ */ React.createElement("button", { className: "cc-primary", onClick: save }, "保存并暂停自动代答"));
+      return /* @__PURE__ */ React.createElement("div", { className: "cc-stack" }, /* @__PURE__ */ React.createElement("button", { className: "cc-outline", onClick: () => set({ side: "studio" }) }, "初始化 Chief · 本机档案"), /* @__PURE__ */ React.createElement("div", { className: "cc-note" }, /* @__PURE__ */ React.createElement("b", null, "只回答你批准的问题"), /* @__PURE__ */ React.createElement("p", null, "问题完全匹配时，Chief 才能发送下方答案。无法操作电脑、读取私人 Bot 或处理附件。")), /* @__PURE__ */ React.createElement("label", { className: "cc-row" }, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: share, onChange: (e) => toggle(e.target.checked) }), "允许群内点名时使用"), rules.map((r, i) => /* @__PURE__ */ React.createElement("div", { key: i, className: "cc-rule cc-stack" }, /* @__PURE__ */ React.createElement("div", { className: "cc-row" }, /* @__PURE__ */ React.createElement("b", { className: "cc-space" }, "公开问答 ", i + 1), /* @__PURE__ */ React.createElement("button", { onClick: () => edit(rules.filter((_, n) => n !== i)) }, "移除")), /* @__PURE__ */ React.createElement("label", null, "问题", /* @__PURE__ */ React.createElement("input", { value: r.q, maxLength: 200, onChange: (e) => edit(rules.map((v, n) => n === i ? { ...v, q: e.target.value } : v)) })), /* @__PURE__ */ React.createElement("label", null, "允许发送的答复", /* @__PURE__ */ React.createElement("textarea", { rows: 3, maxLength: 1200, value: r.a, onChange: (e) => edit(rules.map((v, n) => n === i ? { ...v, a: e.target.value } : v)) })))), /* @__PURE__ */ React.createElement("button", { className: "cc-outline", disabled: rules.length >= 40, onClick: () => edit([...rules, { q: "", a: "" }]) }, "＋ 添加问答"), /* @__PURE__ */ React.createElement("small", null, "问答保存在团队服务器，适用于所有同事。保存将暂停所有会话的自动代答。仅填写可以公开的内容。"), /* @__PURE__ */ React.createElement("button", { className: "cc-primary", onClick: save }, "保存并暂停自动代答"));
     }
     function Private({ db, put, initial }) {
-      const [question, change] = useState(initial || "");
+      const [question, change2] = useState(initial || "");
       const [style, prefer] = useState("简短、友好，不确定的内容先向我确认。");
       const [answer, display] = useState("");
       const [busy, lock] = useState(false);
@@ -229,7 +498,7 @@
         warn("");
         display("");
         try {
-          const result = await ctx.get("connection").rpc.call("/chiefchat-local", "draft", { question, style }, AbortSignal.timeout(65e3));
+          const result = await ctx.get("connection").rpc.call("/chiefchat-local", "draft", { question, style, account: identity(db) }, AbortSignal.timeout(65e3));
           if (!result.ok) return warn(result.error.message);
           const text = result.value.text || db.rules.find((r) => r.q === question.trim())?.a;
           if (text) display(text);
@@ -240,7 +509,7 @@
           lock(false);
         }
       };
-      return /* @__PURE__ */ React.createElement("div", { className: "cc-stack" }, /* @__PURE__ */ React.createElement("div", { className: "cc-note" }, /* @__PURE__ */ React.createElement("b", null, "仅本人可见"), /* @__PURE__ */ React.createElement("p", null, "只把下方内容交给 DSH 主机上的本地模型。未配置时仅查自己的公开问答。不会读取附件或执行操作。")), /* @__PURE__ */ React.createElement("label", null, "回复偏好", /* @__PURE__ */ React.createElement("textarea", { rows: 2, maxLength: 600, value: style, onChange: (e) => prefer(e.target.value) })), /* @__PURE__ */ React.createElement("label", null, "私下提问", /* @__PURE__ */ React.createElement("textarea", { rows: 5, maxLength: 4e3, value: question, onChange: (e) => change(e.target.value) })), /* @__PURE__ */ React.createElement("button", { className: "cc-primary", disabled: busy || !question.trim(), onClick: ask }, busy ? "起草中…" : "仅问本机"), error && /* @__PURE__ */ React.createElement("p", null, error), answer && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "cc-rule", style: { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } }, answer), /* @__PURE__ */ React.createElement("button", { className: "cc-outline", onClick: () => put(answer) }, "放入外发草稿"), /* @__PURE__ */ React.createElement("small", null, "请核对内容，发送后对方会看到本人身份。")));
+      return /* @__PURE__ */ React.createElement("div", { className: "cc-stack" }, /* @__PURE__ */ React.createElement("div", { className: "cc-note" }, /* @__PURE__ */ React.createElement("b", null, "仅本人可见"), /* @__PURE__ */ React.createElement("p", null, "下方内容和已保存的 Chief 档案会交给 DSH 主机上的本地模型。未配置时仅查自己的公开问答。不会读取附件或执行操作。")), /* @__PURE__ */ React.createElement("label", null, "回复偏好", /* @__PURE__ */ React.createElement("textarea", { rows: 2, maxLength: 600, value: style, onChange: (e) => prefer(e.target.value) })), /* @__PURE__ */ React.createElement("label", null, "私下提问", /* @__PURE__ */ React.createElement("textarea", { rows: 5, maxLength: 4e3, value: question, onChange: (e) => change2(e.target.value) })), /* @__PURE__ */ React.createElement("button", { className: "cc-primary", disabled: busy || !question.trim(), onClick: ask }, busy ? "起草中…" : "仅问本机"), error && /* @__PURE__ */ React.createElement("p", null, error), answer && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "cc-rule", style: { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } }, answer), /* @__PURE__ */ React.createElement("button", { className: "cc-outline", onClick: () => put(answer) }, "放入外发草稿"), /* @__PURE__ */ React.createElement("small", null, "请核对内容，发送后对方会看到本人身份。")));
     }
     function Attachment({ m }) {
       const [src, url] = useState("");
@@ -291,6 +560,7 @@
         await store.refresh();
       };
       useEffect(() => {
+        if (side === "studio") return;
         let live = true;
         api(path + "messages").then(({ items, more: more2 }) => {
           if (!live) return;
@@ -312,7 +582,7 @@
           live = false;
           document.removeEventListener("visibilitychange", read);
         };
-      }, [db.rev]);
+      }, [db.rev, side === "studio"]);
       useLayoutEffect(() => {
         if (scroll.current && bottom.current) scroll.current.scrollTop = scroll.current.scrollHeight;
       }, [rows]);
@@ -422,11 +692,12 @@
     function Panel() {
       const { data, side, room, error, offline } = useChat();
       const current = data?.rooms.find((r) => r.id === room);
+      const setup = data && side === "studio";
       const close = () => set({ side: "", error: "" });
       return /* @__PURE__ */ React.createElement("div", { className: "cc cc-root", onKeyDown: (e) => {
         e.stopPropagation();
         if (e.key === "Escape") close();
-      } }, /* @__PURE__ */ React.createElement("div", { className: "cc-main" }, /* @__PURE__ */ React.createElement("div", { className: "cc-row cc-top" }, /* @__PURE__ */ React.createElement("span", { className: "cc-space" }, /* @__PURE__ */ React.createElement("b", null, "团队通讯"), data && "   /   " + data.name + " · " + data.me), data && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", { onClick: () => show({ side: "person" }) }, "发起单聊"), /* @__PURE__ */ React.createElement("button", { onClick: () => show({ side: "group" }) }, "建群"), /* @__PURE__ */ React.createElement("button", { onClick: () => store.logout() }, "退出")), /* @__PURE__ */ React.createElement(Tool, { i: "close", name: "返回 DSH", onClick: () => ctx.layout.selectPanel(null) })), data && offline && /* @__PURE__ */ React.createElement("div", { className: "cc-error" }, "与服务断开，正在重连…"), !data ? /* @__PURE__ */ React.createElement(Login, null) : current ? /* @__PURE__ */ React.createElement(Thread, { key: current.id, db: data, r: current }) : /* @__PURE__ */ React.createElement("div", { className: "cc-empty" }, /* @__PURE__ */ React.createElement("span", { className: "cc-logo" }, /* @__PURE__ */ React.createElement(Icon, { i: "group" })), /* @__PURE__ */ React.createElement("h2", null, "你好，", data.name), /* @__PURE__ */ React.createElement("p", null, "从通讯录选择一位同事，或创建工作群。"), /* @__PURE__ */ React.createElement("button", { className: "cc-primary", onClick: () => show({ side: "person" }) }, "选择同事"))), data && side && side !== "private" && /* @__PURE__ */ React.createElement("aside", { className: "cc-aside" }, /* @__PURE__ */ React.createElement("div", { className: "cc-row cc-top" }, /* @__PURE__ */ React.createElement("b", { className: "cc-space" }, { chief: "Chief 接待设置", person: "发起单聊", group: "创建群聊" }[side]), /* @__PURE__ */ React.createElement(Tool, { i: "close", name: "关闭侧栏", onClick: close })), /* @__PURE__ */ React.createElement("div", { className: "cc-drawer" }, side === "chief" ? /* @__PURE__ */ React.createElement(Chief, { db: data }) : /* @__PURE__ */ React.createElement(Create, { key: side, group: side === "group", db: data }))), error && /* @__PURE__ */ React.createElement("div", { role: "alert", className: "cc-error cc-toast cc-row" }, error, /* @__PURE__ */ React.createElement(Tool, { name: "关闭提示", i: "close", onClick: () => set({ error: "" }) })));
+      } }, /* @__PURE__ */ React.createElement("div", { className: "cc-main", style: setup ? { display: "none" } : void 0 }, /* @__PURE__ */ React.createElement("div", { className: "cc-row cc-top" }, /* @__PURE__ */ React.createElement("span", { className: "cc-space" }, /* @__PURE__ */ React.createElement("b", null, "团队通讯"), data && "   /   " + data.name + " · " + data.me), data && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", { className: "cc-init", onClick: () => show({ side: "studio" }) }, /* @__PURE__ */ React.createElement(Icon, { i: "shield" }), "我的 Chief"), /* @__PURE__ */ React.createElement("button", { onClick: () => show({ side: "person" }) }, "发起单聊"), /* @__PURE__ */ React.createElement("button", { onClick: () => show({ side: "group" }) }, "建群"), /* @__PURE__ */ React.createElement("button", { onClick: () => store.logout() }, "退出")), /* @__PURE__ */ React.createElement(Tool, { i: "close", name: "返回 DSH", onClick: () => ctx.layout.selectPanel(null) })), data && offline && /* @__PURE__ */ React.createElement("div", { className: "cc-error" }, "与服务断开，正在重连…"), !data ? /* @__PURE__ */ React.createElement(Login, null) : current ? /* @__PURE__ */ React.createElement(Thread, { key: current.id, db: data, r: current }) : /* @__PURE__ */ React.createElement("div", { className: "cc-empty" }, /* @__PURE__ */ React.createElement("span", { className: "cc-logo" }, /* @__PURE__ */ React.createElement(Icon, { i: "group" })), /* @__PURE__ */ React.createElement("h2", null, "你好，", data.name), /* @__PURE__ */ React.createElement("p", null, "从通讯录选择一位同事，或创建工作群。"), /* @__PURE__ */ React.createElement("button", { className: "cc-primary", onClick: () => show({ side: "person" }) }, "选择同事"), /* @__PURE__ */ React.createElement("button", { className: "cc-outline", onClick: () => show({ side: "studio" }) }, "初始化 Chief"))), setup && /* @__PURE__ */ React.createElement(Setup, { db: data }), data && !setup && side && side !== "private" && /* @__PURE__ */ React.createElement("aside", { className: "cc-aside" }, /* @__PURE__ */ React.createElement("div", { className: "cc-row cc-top" }, /* @__PURE__ */ React.createElement("b", { className: "cc-space" }, { chief: "Chief 接待设置", person: "发起单聊", group: "创建群聊" }[side]), /* @__PURE__ */ React.createElement(Tool, { i: "close", name: "关闭侧栏", onClick: close })), /* @__PURE__ */ React.createElement("div", { className: "cc-drawer" }, side === "chief" ? /* @__PURE__ */ React.createElement(Chief, { db: data }) : /* @__PURE__ */ React.createElement(Create, { key: side, group: side === "group", db: data }))), error && /* @__PURE__ */ React.createElement("div", { role: "alert", className: "cc-error cc-toast cc-row" }, error, /* @__PURE__ */ React.createElement(Tool, { name: "关闭提示", i: "close", onClick: () => set({ error: "" }) })));
     }
     function Options({ close }) {
       const { data } = useChat();
@@ -435,11 +706,11 @@
         show({ side: data ? "chief" : "" });
       } }, data ? "Chief 接待设置" : "连接团队"));
     }
-    return { inject: ["slots", "layout", "connection"], apply(context) {
+    return { inject: ["slots", "layout", "connection", "sessions"], apply(context) {
       ctx = context;
       ctx.effect(() => {
         const style = document.createElement("style");
-        style.textContent = style_default;
+        style.textContent = style_default + "\n" + studio_default;
         document.head.append(style);
         const add = (name2, component, extra) => ctx.slots.inject(name2, () => ctx.slots.register({ name: name2, id: name, registrant: name, ...extra }, component));
         const off = [add("main", Panel, { key: panel, priority: 0 }), add("sidebar.session.action", Layer, {}), add("settings.section", Options, { label: () => "团队通讯", order: 57 })];

@@ -1,3 +1,5 @@
+import {initializeUI} from './studio.jsx'
+import studioCss from './studio.css'
 import {service,endpoint} from './service.js'
 import css from './style.css'
 import {name as id} from '../package.json'
@@ -28,6 +30,16 @@ window.__ModuleLoader__.load({id,factory(require){
   function Icon({i}){return <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={paths[i]}/></svg>}
   function Tool({name,i,onClick}){return <button className="cc-icon" type="button" aria-label={name} title={name} onClick={onClick}><Icon i={i}/></button>}
   function Avatar({text,group}){return <span className={'cc-avatar'+(group?' cc-team':'')}>{group?<Icon i="group"/>:Array.from(text)[0]}</span>}
+  const Studio=initializeUI(React,Icon,Tool)
+  const identity=db=>JSON.stringify([store.origin(),db.me])
+  function Setup({db}){
+    const rpc=async(method,params,signal)=>{
+      const result=await ctx.get('connection').rpc.call('/chiefchat-local',method,{...params,account:identity(db)},signal||AbortSignal.timeout(70000))
+      if(!result.ok)throw Error(result.error.message||'本机组件不可用，请重新启用插件。')
+      return result.value
+    }
+    return <Studio sessions={ctx.get('sessions')} rpc={rpc} exit={()=>set({side:''})}/>
+  }
   function Sidebar(){
     const {data,room,offline}=useChat()
     const [fold,setFold]=useState({})
@@ -106,6 +118,7 @@ window.__ModuleLoader__.load({id,factory(require){
     const [share,toggle]=useState(db.shareGroup)
     const save=()=>run(async()=>{await api('chief',{rules,shareGroup:share});await store.refresh();set({side:''})})
     return <div className="cc-stack">
+      <button className="cc-outline" onClick={()=>set({side:'studio'})}>初始化 Chief · 本机档案</button>
       <div className="cc-note"><b>只回答你批准的问题</b><p>问题完全匹配时，Chief 才能发送下方答案。无法操作电脑、读取私人 Bot 或处理附件。</p></div>
       <label className="cc-row"><input type="checkbox" checked={share} onChange={e=>toggle(e.target.checked)}/>允许群内点名时使用</label>
       {rules.map((r,i)=><div key={i} className="cc-rule cc-stack">
@@ -127,7 +140,7 @@ window.__ModuleLoader__.load({id,factory(require){
     const ask=async()=>{
       lock(true);warn('');display('')
       try{
-        const result=await ctx.get('connection').rpc.call('/chiefchat-local','draft',{question,style},AbortSignal.timeout(65000))
+        const result=await ctx.get('connection').rpc.call('/chiefchat-local','draft',{question,style,account:identity(db)},AbortSignal.timeout(65000))
         if(!result.ok)return warn(result.error.message)
         const text=result.value.text||db.rules.find(r=>r.q===question.trim())?.a
         if(text)display(text)
@@ -136,7 +149,7 @@ window.__ModuleLoader__.load({id,factory(require){
       finally{lock(false)}
     }
     return <div className="cc-stack">
-      <div className="cc-note"><b>仅本人可见</b><p>只把下方内容交给 DSH 主机上的本地模型。未配置时仅查自己的公开问答。不会读取附件或执行操作。</p></div>
+      <div className="cc-note"><b>仅本人可见</b><p>下方内容和已保存的 Chief 档案会交给 DSH 主机上的本地模型。未配置时仅查自己的公开问答。不会读取附件或执行操作。</p></div>
       <label>回复偏好<textarea rows={2} maxLength={600} value={style} onChange={e=>prefer(e.target.value)}/></label>
       <label>私下提问<textarea rows={5} maxLength={4000} value={question} onChange={e=>change(e.target.value)}/></label>
       <button className="cc-primary" disabled={busy||!question.trim()} onClick={ask}>{busy?'起草中…':'仅问本机'}</button>
@@ -184,6 +197,7 @@ window.__ModuleLoader__.load({id,factory(require){
     const control=(action,extra={})=>api(path+'control',{action,...extra})
     const refresh=async()=>{await store.refresh()}
     useEffect(()=>{
+      if(side==='studio')return
       let live=true
       api(path+'messages').then(({items,more})=>{
         if(!live)return
@@ -195,7 +209,7 @@ window.__ModuleLoader__.load({id,factory(require){
       const read=()=>{if(document.visibilityState==='visible'&&r.unread&&r.last) control('read',{seq:r.last}).catch(report)}
       document.addEventListener('visibilitychange',read)
       return ()=>{live=false;document.removeEventListener('visibilitychange',read)}
-    },[db.rev])
+    },[db.rev,side==='studio'])
     useLayoutEffect(()=>{if(scroll.current&&bottom.current)scroll.current.scrollTop=scroll.current.scrollHeight},[rows])
     const previous=()=>run(async()=>{
       const {items,more}=await api(path+'messages?before='+rows[0].seq)
@@ -292,18 +306,20 @@ window.__ModuleLoader__.load({id,factory(require){
   function Panel(){
     const {data,side,room,error,offline}=useChat()
     const current=data?.rooms.find(r=>r.id===room)
+    const setup=data&&side==='studio'
     const close=()=>set({side:'',error:''})
     return <div className="cc cc-root" onKeyDown={e=>{e.stopPropagation();if(e.key==='Escape')close()}}>
-      <div className="cc-main">
+      <div className="cc-main" style={setup?{display:"none"}:undefined}>
         <div className="cc-row cc-top"><span className="cc-space"><b>团队通讯</b>{data&&'   /   '+data.name+' · '+data.me}</span>
-          {data&&<><button onClick={()=>show({side:'person'})}>发起单聊</button><button onClick={()=>show({side:'group'})}>建群</button><button onClick={()=>store.logout()}>退出</button></>}
+          {data&&<><button className="cc-init" onClick={()=>show({side:'studio'})}><Icon i="shield"/>我的 Chief</button><button onClick={()=>show({side:'person'})}>发起单聊</button><button onClick={()=>show({side:'group'})}>建群</button><button onClick={()=>store.logout()}>退出</button></>}
           <Tool i="close" name="返回 DSH" onClick={()=>ctx.layout.selectPanel(null)}/></div>
         {data&&offline&&<div className="cc-error">与服务断开，正在重连…</div>}
         {!data?<Login/>:current?<Thread key={current.id} db={data} r={current}/>:<div className="cc-empty">
           <span className="cc-logo"><Icon i="group"/></span><h2>你好，{data.name}</h2><p>从通讯录选择一位同事，或创建工作群。</p>
-          <button className="cc-primary" onClick={()=>show({side:'person'})}>选择同事</button></div>}
+          <button className="cc-primary" onClick={()=>show({side:'person'})}>选择同事</button><button className="cc-outline" onClick={()=>show({side:'studio'})}>初始化 Chief</button></div>}
       </div>
-      {data&&side&&side!=='private'&&<aside className="cc-aside"><div className="cc-row cc-top"><b className="cc-space">{{chief:'Chief 接待设置',person:'发起单聊',group:'创建群聊'}[side]}</b>
+      {setup&&<Setup db={data}/>}
+      {data&&!setup&&side&&side!=='private'&&<aside className="cc-aside"><div className="cc-row cc-top"><b className="cc-space">{{chief:'Chief 接待设置',person:'发起单聊',group:'创建群聊'}[side]}</b>
         <Tool i="close" name="关闭侧栏" onClick={close}/></div><div className="cc-drawer">{side==='chief'?<Chief db={data}/>:<Create key={side} group={side==='group'} db={data}/>}</div></aside>}
       {error&&<div role="alert" className="cc-error cc-toast cc-row">{error}<Tool name="关闭提示" i="close" onClick={()=>set({error:''})}/></div>}
     </div>
@@ -313,11 +329,11 @@ window.__ModuleLoader__.load({id,factory(require){
     return <div className="cc cc-stack"><h2>团队通讯</h2><p>{data?data.name+' · '+data.me:'连接内网 ChiefChat 服务，收发同事消息。'}</p>
       <button className="cc-primary" onClick={()=>{close?.();show({side:data?'chief':''})}}>{data?'Chief 接待设置':'连接团队'}</button></div>
   }
-  return {inject:['slots','layout','connection'],apply(context){
+  return {inject:['slots','layout','connection','sessions'],apply(context){
     ctx=context
     ctx.effect(()=>{
       const style=document.createElement('style')
-      style.textContent=css;document.head.append(style)
+      style.textContent=css+'\n'+studioCss;document.head.append(style)
       const add=(name,component,extra)=>ctx.slots.inject(name,()=>ctx.slots.register({name,id,registrant:id,...extra},component))
       const off=[add('main',Panel,{key:panel,priority:0}),add('sidebar.session.action',Layer,{}),add('settings.section',Options,{label:()=> '团队通讯',order:57})]
       return ()=>{

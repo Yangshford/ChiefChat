@@ -45,7 +45,7 @@ export function service(){
       }
     }
   }
-  return {api,set,logout,get:()=>state,subscribe(fn){subs.add(fn);return ()=>subs.delete(fn)},
+  return {api,set,logout,origin:()=>base,get:()=>state,subscribe(fn){subs.add(fn);return ()=>subs.delete(fn)},
     login(address,code){
       try{
         const url=new URL(address.trim())
