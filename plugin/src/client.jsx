@@ -1,3 +1,4 @@
+import {fileUI} from './message-files.jsx'
 import {initializeUI} from './studio.jsx'
 import studioCss from './studio.css'
 import {service,endpoint} from './service.js'
@@ -21,7 +22,7 @@ window.__ModuleLoader__.load({id,factory(require){
   const stamp=n=>new Date(n).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})
   const size=n=>n>=1048576?(n/1048576).toFixed(1)+' MB':Math.ceil(n/1024)+' KB'
   const paths={
-    chat:'M4 4h16v12H9l-5 4z M8 9h8m-8 3h5',plus:'M12 5v14M5 12h14',close:'M6 6l12 12M18 6 6 18',
+    file:'M5 3h9l5 5v13H5z M14 3v6h5',chat:'M4 4h16v12H9l-5 4z M8 9h8m-8 3h5',plus:'M12 5v14M5 12h14',close:'M6 6l12 12M18 6 6 18',
     group:'M9 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM2 20q0-6 7-6t7 6M16 5q6 3 0 6m3 4q3 1 3 5',
     shield:'M12 3l8 3v6q0 5-8 9-8-4-8-9V6z M8 12l3 3 5-6',
     attach:'M8 13l7-7a3 3 0 1 1 4 4L9 20a5 5 0 0 1-7-7L13 2M8 13a1.5 1.5 0 1 0 2 2l6-6',
@@ -154,37 +155,27 @@ window.__ModuleLoader__.load({id,factory(require){
       <label>私下提问<textarea rows={5} maxLength={4000} value={question} onChange={e=>change(e.target.value)}/></label>
       <button className="cc-primary" disabled={busy||!question.trim()} onClick={ask}>{busy?'起草中…':'仅问本机'}</button>
       {error&&<p>{error}</p>}
-      {answer&&<><div className="cc-rule" style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{answer}</div>
+      {answer&&<><div className="cc-rule" style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}><MessageFiles text={answer} own/></div>
         <button className="cc-outline" onClick={()=>put(answer)}>放入外发草稿</button><small>请核对内容，发送后对方会看到本人身份。</small></>}
     </div>
   }
-  function Attachment({m}){
-    const [src,url]=useState('')
-    const [busy,lock]=useState(false)
-    const live=useRef(true)
-    useEffect(()=>{live.current=true;return ()=>{live.current=false}},[])
-    useEffect(()=>()=>{if(src)URL.revokeObjectURL(src)},[src])
-    const load=preview=>run(async()=>{
-      lock(true)
-      try {
-        const blob=await api('files/'+m.seq,null,true)
-        if(!live.current)return
-        const address=URL.createObjectURL(blob)
-        if(preview) url(address)
-        else {
-          const a=document.createElement('a')
-          a.href=address;a.download=m.filename;document.body.append(a);a.click();a.remove()
-          setTimeout(()=>URL.revokeObjectURL(address),30000)
-        }
-      } finally {lock(false)}
-    })
-    return <div className="cc-file">
-      {src&&<img src={src} alt={m.filename}/>}
-      <div className="cc-row"><span className="cc-space">{m.filename}<small>{size(m.size)}</small></span>
-        {m.mime.startsWith('image/')&&!src&&<button disabled={busy} onClick={()=>load(true)}>预览</button>}
-        <button disabled={busy} onClick={()=>load(false)} title={'下载 '+m.filename} aria-label={'下载 '+m.filename}><Icon i="download"/></button>
-      </div></div>
-  }
+  const attachment=m=>api('files/'+m.seq,null,true)
+  const MessageFiles=fileUI(React,Icon,Tool,{
+    attachment,size,
+    download:m=>run(async()=>{
+      const address=URL.createObjectURL(await attachment(m))
+      const a=document.createElement('a')
+      a.href=address;a.download=m.filename;document.body.append(a);a.click();a.remove()
+      setTimeout(()=>URL.revokeObjectURL(address),30000)
+    }),
+    async local(path,signal){
+      const id=Object.values(ctx.get('sessions').list.getSnapshot().byId).find(s=>s.retainedBy?.mainView)?.id
+      if(!id)throw Object.assign(Error(),{userMessage:'请先在 DSH 打开对应工作区的会话，再返回团队通讯预览本机文件。'})
+      const result=await ctx.get('remote').workspaceFiles.readBytes(id,path,{},signal)
+      if(!result.ok)throw Object.assign(Error(),{userMessage:'无法读取本机文件，请检查当前工作区、文件路径和访问权限。'})
+      return new Blob([result.value.data])
+    }
+  })
   function Thread({db,r}){
     const path='rooms/'+r.id+'/'
     const {side}=useChat()
@@ -269,7 +260,7 @@ window.__ModuleLoader__.load({id,factory(require){
             return <div key={m.seq} className={'cc-message'+(m.sender===db.me?' cc-mine':'')}>
               <div className="cc-row cc-meta">{who(db,m.sender)}<span className={m.kind==='chief'?'cc-chip':''}>{m.kind==='chief'?'Chief 代答':'本人'}</span><small>{stamp(m.at)}</small></div>
               {m.reply&&<small className="cc-quote">回复 · {original?.body?.slice(0,65)||original?.filename||'#'+m.reply}</small>}
-              <div className="cc-bubble">{!!r.grouped&&m.target&&<b>@{who(db,m.target)}的 Chief </b>}{m.body}{m.filename&&<Attachment m={m}/>}</div>
+              <div className="cc-bubble">{!!r.grouped&&m.target&&<b>@{who(db,m.target)}的 Chief </b>}<MessageFiles text={m.body} own={m.sender===db.me&&m.kind==='human'} shared={m.filename?m:null}/></div>
               {!!m.pending&&<>
                 {m.approved&&<small>{m.due?'即将代答':'授权答复'} · {m.approved}</small>}
                 <div className="cc-row cc-ops">
@@ -329,7 +320,7 @@ window.__ModuleLoader__.load({id,factory(require){
     return <div className="cc cc-stack"><h2>团队通讯</h2><p>{data?data.name+' · '+data.me:'连接内网 ChiefChat 服务，收发同事消息。'}</p>
       <button className="cc-primary" onClick={()=>{close?.();show({side:data?'chief':''})}}>{data?'Chief 接待设置':'连接团队'}</button></div>
   }
-  return {inject:['slots','layout','connection','sessions'],apply(context){
+  return {inject:['slots','layout','connection','sessions','remote','remote.workspaceFiles'],apply(context){
     ctx=context
     ctx.effect(()=>{
       const style=document.createElement('style')

@@ -1,4 +1,269 @@
 (() => {
+  // plugin/src/file-references.js
+  var FILE = /\.(?:xlsx?|xlsm|ods|csv|tsv|docx?|pptx?|pdf|mdx?|markdown|txt|rtf|log|jsonl?|ya?ml|toml|xml|html?|css|js|mjs|ts|tsx|jsx|py|go|java|rs|sql|sh|zip|tar|gz|png|jpe?g|gif|webp|svg|bmp|mp[34]|wav|mov)$/i;
+  var PREFIX = /^(?:\/(?!\/)|[a-z]:[\\/]|\.{1,2}[\\/])/i;
+  var BOUNDARY = /[\s:：,，。；;、（(【"'\u201c\u2018]/;
+  var END = /[\s<>"'~|，。；：！？、）】\u201c\u201d\u2018\u2019\x60[\]]/;
+  var SUFFIX = /(?:#L[1-9]\d*(?:-L[1-9]\d*)?|:[1-9]\d*(?::\d+)?)$/;
+  function target(raw, quoted) {
+    const location = raw.match(SUFFIX)?.[0] ?? "";
+    const path = raw.slice(0, raw.length - location.length).replace(/\\/g, "/");
+    if (/[\ud800-\udfff]/u.test(path) || !path || path.length > 4096 || !FILE.test(path) || /^(?:\/\/|~\/)/.test(path)) return;
+    if (/[\p{Cc}<>|?*"\x60\u202a-\u202e\u2066-\u2069]/u.test(path) || path.replace(/^[a-z]:\//i, "").includes(":")) return;
+    if (!PREFIX.test(raw) && (!quoted || /^[-@$]/.test(path) || /\s/.test(path.split("/")[0]))) return;
+    const name2 = path.split("/").pop();
+    if (!name2 || name2.startsWith(".") && !name2.slice(1).includes(".")) return;
+    return { path, name: name2, location };
+  }
+  function fileReferences(text) {
+    const files = [];
+    if (!text || !text.includes(".")) return files;
+    let fence = null;
+    let offset = 0;
+    for (const line of text.split("\n")) {
+      const base = offset;
+      offset += line.length + 1;
+      const marker = /^(?:\s*>)*\s*(\x60{3,}|~{3,})/.exec(line)?.[1];
+      if (fence) {
+        if (marker?.[0] === fence[0] && marker.length >= fence.length) fence = null;
+        continue;
+      }
+      if (marker) {
+        fence = marker;
+        continue;
+      }
+      if (/^(?: {4}|\t|\s*\[[^\]]+\]:)/.test(line)) continue;
+      const add = (i2, end, file, kind) => {
+        if (file) files.push({ ...file, start: base + i2, end: base + end, kind });
+      };
+      let i = 0;
+      while (i < line.length) {
+        const ch = line[i];
+        if (ch === "[") {
+          const close = line.indexOf("]", i + 1);
+          if (close === -1) break;
+          if (line[close + 1] === "(") {
+            let depth = 1;
+            let end = close + 2;
+            while (end < line.length && depth) {
+              if (line[end] === "(") depth++;
+              if (line[end] === ")") depth--;
+              end++;
+            }
+            if (!depth && line[i - 1] !== "!") {
+              const dest = line.slice(close + 2, end - 1).trim().replace(/^<(.+)>$/, "$1");
+              try {
+                add(i, end, target(decodeURIComponent(dest), true), "markdown");
+              } catch {
+              }
+            }
+            i = end;
+          } else i = close + 1;
+          continue;
+        }
+        if (ch === "`") {
+          let from = i + 1;
+          while (line[from] === ch) from++;
+          const ticks = line.slice(i, from);
+          const close = line.indexOf(ticks, from);
+          if (close === -1) break;
+          add(i, close + ticks.length, target(line.slice(from, close).trim(), true), "code");
+          i = close + ticks.length;
+          continue;
+        }
+        if ((i === 0 || BOUNDARY.test(line[i - 1])) && PREFIX.test(line.slice(i, i + 4))) {
+          let end = i;
+          while (end < line.length && !END.test(line[end])) end++;
+          let raw = line.slice(i, end).replace(/[.,;!]+$/, "");
+          if (raw.endsWith(")") && !raw.includes("(")) raw = raw.slice(0, -1);
+          add(i, i + raw.length, target(raw, false), "plain");
+          i = end;
+          continue;
+        }
+        i++;
+      }
+    }
+    return files;
+  }
+
+  // plugin/src/sheet.js
+  var limit = 3 * 1024 * 1024;
+  var decoder = new TextDecoder("utf-8", { fatal: true });
+  function archive(bytes) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+    const u16 = (i) => view.getUint16(i, true), u32 = (i) => view.getUint32(i, true);
+    let e = bytes.length - 22;
+    while (e >= 0 && e >= bytes.length - 65557 && u32(e) !== 101010256) e--;
+    if (e < 0 || u32(e) !== 101010256 || u16(e + 10) > 2048) throw Error();
+    let cursor = u32(e + 16);
+    const files = /* @__PURE__ */ new Map();
+    for (let n = u16(e + 10); n > 0; n--) {
+      if (u32(cursor) !== 33639248) throw Error();
+      const length = u16(cursor + 28);
+      const name2 = decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + length));
+      files.set(name2, cursor);
+      cursor += 46 + length + u16(cursor + 30) + u16(cursor + 32);
+    }
+    return async (name2) => {
+      const pos = files.get(name2);
+      if (pos === void 0) return null;
+      const size = u32(pos + 24), compressed = u32(pos + 20), method = u16(pos + 10);
+      const local = u32(pos + 42);
+      if (size > limit || u16(pos + 8) & 1 || u32(local) !== 67324752 || ![0, 8].includes(method)) throw Error();
+      const start = local + 30 + u16(local + 26) + u16(local + 28);
+      if (start + compressed > e) throw Error();
+      const data = bytes.subarray(start, start + compressed);
+      let xml;
+      if (method === 0) {
+        if (data.length !== size) throw Error();
+        xml = decoder.decode(data);
+      } else {
+        const reader = new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
+        const result = new Uint8Array(size);
+        let i = 0;
+        try {
+          for (; ; ) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            result.set(value, i);
+            i += value.length;
+          }
+        } finally {
+          await reader.cancel();
+        }
+        if (i !== size) throw Error();
+        xml = decoder.decode(result);
+      }
+      if (/<!DOCTYPE|<!ENTITY|<\?xml-stylesheet/i.test(xml) || xml.split("<", 100001).length > 1e5) throw Error();
+      const doc = new DOMParser().parseFromString(xml, "application/xml");
+      if (doc.querySelector("parsererror")) throw Error();
+      return doc;
+    };
+  }
+  async function sheetPreview(bytes) {
+    const read = archive(bytes);
+    const book = await read("xl/workbook.xml");
+    const sheet = book?.querySelector('sheet:not([state]),sheet[state="visible"]');
+    if (!sheet) throw Error();
+    const rel = await read("xl/_rels/workbook.xml.rels");
+    const link = Array.from(rel?.getElementsByTagName("Relationship") || []).find((x) => x.getAttribute("Id") === sheet.getAttribute("r:id"));
+    const path = link?.getAttribute("Target")?.replace(/^\/?xl\//, "");
+    if (!/^worksheets\/[^/]+\.xml$/.test(path)) throw Error();
+    const doc = await read("xl/" + path);
+    const strings = await read("xl/sharedStrings.xml");
+    const shared = Array.from(strings?.getElementsByTagName("si") || [], (x) => x.textContent);
+    const rows = [];
+    let cols = 0, chars = 0, truncated = false;
+    for (const row of doc.querySelectorAll("sheetData > row")) {
+      if (row.getAttribute("hidden") === "1") continue;
+      if (rows.length === 100) {
+        truncated = true;
+        break;
+      }
+      const cells = [];
+      for (const c of row.getElementsByTagName("c")) {
+        const ref = c.getAttribute("r")?.match(/^[A-Z]{1,3}/)?.[0];
+        const col = ref ? Array.from(ref).reduce((v, k) => v * 26 + k.charCodeAt(0) - 64, 0) - 1 : cells.length;
+        if (col >= 30) {
+          truncated = true;
+          continue;
+        }
+        const raw = c.querySelector("v")?.textContent || "";
+        const type = c.getAttribute("t");
+        const text = type === "s" ? shared[Number(raw)] || "" : type === "inlineStr" ? c.querySelector("is")?.textContent || "" : raw;
+        if (text.length > 500) truncated = true;
+        cells[col] = text.slice(0, 500);
+        chars += cells[col].length;
+        if (chars > 2e5) throw Error();
+      }
+      cols = Math.max(cols, cells.length);
+      rows.push(cells);
+    }
+    return { name: sheet.getAttribute("name"), rows, cols, truncated };
+  }
+
+  // plugin/src/message-files.jsx
+  var images = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" };
+  var textFile = /^(?:mdx?|markdown|txt|csv|tsv|log|jsonl?|ya?ml|toml|xml|html?|css|js|mjs|ts|tsx|jsx|py|go|java|rs|sql|sh)$/;
+  function fileUI(React, Icon, Tool, { local, attachment, download, size }) {
+    const { useRef, useState, useEffect } = React;
+    function Preview({ file, close }) {
+      const ref = useRef();
+      const [data, show] = useState(null);
+      useEffect(() => {
+        const dialog = ref.current;
+        const request = new AbortController();
+        const { signal } = request;
+        let url;
+        async function load() {
+          const blob = file.shared ? await attachment(file.shared) : await local(file.path, signal);
+          if (signal.aborted) return;
+          const ext = file.name.split(".").pop().toLowerCase();
+          const image = images[ext];
+          if (image && (!file.shared || image === file.shared.mime)) {
+            url = URL.createObjectURL(blob.slice(0, blob.size, image));
+            show({ url });
+          } else if (textFile.test(ext)) {
+            const head = await blob.slice(0, 256 * 1024).text();
+            if (head.includes("\0")) throw Error();
+            show({ text: head, truncated: blob.size > 256 * 1024 });
+          } else if (ext === "xlsx") {
+            show({ table: await sheetPreview(new Uint8Array(await blob.arrayBuffer())) });
+          } else show({ error: "暂不支持此格式的预览。" });
+        }
+        dialog.showModal();
+        load().catch((e) => {
+          if (!signal.aborted) show({ error: e.userMessage || "无法预览，请检查文件格式、大小或访问权限。" });
+        });
+        return () => {
+          request.abort();
+          dialog.close();
+          if (url) URL.revokeObjectURL(url);
+        };
+      }, [file]);
+      const table = data?.table;
+      return /* @__PURE__ */ React.createElement(
+        "dialog",
+        {
+          className: "cc-viewer",
+          ref,
+          "aria-label": "预览 " + file.name,
+          onKeyDown: (e) => e.stopPropagation(),
+          onCancel: (e) => {
+            e.preventDefault();
+            close();
+          }
+        },
+        /* @__PURE__ */ React.createElement("header", { className: "cc-row" }, /* @__PURE__ */ React.createElement(Icon, { i: "file" }), /* @__PURE__ */ React.createElement("div", { className: "cc-space" }, /* @__PURE__ */ React.createElement("b", null, file.name), /* @__PURE__ */ React.createElement("small", { title: file.path }, file.shared ? "会话附件" : file.path)), file.shared && /* @__PURE__ */ React.createElement(Tool, { name: "下载原件 " + file.name, i: "download", onClick: () => download(file.shared) }), /* @__PURE__ */ React.createElement(Tool, { name: "关闭文件预览", i: "close", onClick: close })),
+        /* @__PURE__ */ React.createElement("div", { className: "cc-view-content" }, !data && /* @__PURE__ */ React.createElement("p", null, "正在读取文件…"), data?.error && /* @__PURE__ */ React.createElement("p", { role: "alert" }, data.error, file.shared ? " 可以下载原件。" : ""), data?.url && /* @__PURE__ */ React.createElement("img", { src: data.url, alt: file.name, onError: () => show({ error: "图片加载失败。" }) }), data?.text !== void 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("pre", null, data.text || "空文件"), data.truncated && /* @__PURE__ */ React.createElement("small", null, "仅显示前 256 KiB。")), table && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", null, table.name, " · 仅显示单元格内容", table.truncated ? "，已截断" : ""), /* @__PURE__ */ React.createElement("table", null, /* @__PURE__ */ React.createElement("tbody", null, table.rows.map((row, i) => /* @__PURE__ */ React.createElement("tr", { key: i }, Array.from({ length: table.cols }, (_, j) => /* @__PURE__ */ React.createElement("td", { key: j }, row[j]))))))))
+      );
+    }
+    return function MessageFiles({ text = "", shared, own = false }) {
+      const [file, open] = useState(null);
+      const chunks = [];
+      let pos = 0;
+      const link = (entry, key) => /* @__PURE__ */ React.createElement(
+        "button",
+        {
+          type: "button",
+          key,
+          className: "cc-file-link",
+          title: entry.shared ? "预览会话附件 · " + entry.name : "在当前 DSH 会话中预览 · " + entry.path,
+          onClick: () => open(entry)
+        },
+        /* @__PURE__ */ React.createElement(Icon, { i: "file" }),
+        /* @__PURE__ */ React.createElement("span", null, entry.name)
+      );
+      for (const ref of fileReferences(text)) {
+        const match2 = shared?.filename === ref.name;
+        if (!match2 && !own) continue;
+        chunks.push(text.slice(pos, ref.start), link({ ...ref, shared: match2 ? shared : null }, ref.start));
+        pos = ref.end;
+      }
+      return /* @__PURE__ */ React.createElement(React.Fragment, null, chunks, text.slice(pos), shared && /* @__PURE__ */ React.createElement("div", { className: "cc-file cc-row" }, /* @__PURE__ */ React.createElement("div", { className: "cc-space" }, link({ shared, name: shared.filename }, "attachment"), /* @__PURE__ */ React.createElement("small", null, size(shared.size))), /* @__PURE__ */ React.createElement(Tool, { i: "download", name: "下载 " + shared.filename, onClick: () => download(shared) })), file && /* @__PURE__ */ React.createElement(Preview, { file, close: () => open(null) }));
+    };
+  }
+
   // plugin/src/selection.js
   function counts(rows, selected) {
     let total = 0, on = 0;
@@ -74,10 +339,10 @@
     }
     function Workspace({ group: g, selected, pick, preview, lock, busy }) {
       const [open, expand] = useState(true);
-      const [limit, more] = useState(50);
+      const [limit2, more] = useState(50);
       const { rows, workspace, kind } = g;
       const n = counts(rows, selected);
-      return /* @__PURE__ */ React.createElement("div", { className: "cs-group" }, /* @__PURE__ */ React.createElement("div", { className: "cc-row cs-groupbar" }, /* @__PURE__ */ React.createElement(Check, { label: "选择工作区 " + workspace, ...{ rows, selected, pick } }), /* @__PURE__ */ React.createElement("button", { className: "cc-row cc-space", title: workspace, "aria-expanded": open, onClick: () => expand(!open) }, /* @__PURE__ */ React.createElement(Icon, { i: "down" }), /* @__PURE__ */ React.createElement("b", { className: "cs-title" }, short(workspace)), /* @__PURE__ */ React.createElement("small", null, kind, " · ", workspace)), /* @__PURE__ */ React.createElement("small", null, n.on, " / ", n.total)), open && rows.slice(0, limit).map((r) => /* @__PURE__ */ React.createElement("div", { key: r.id, className: "cs-entry cc-row" + (r.private ? " cs-locked" : selected.has(r.id) ? " cs-on" : "") }, /* @__PURE__ */ React.createElement(Check, { label: "选择会话 " + r.title, rows: [r], ...{ selected, pick } }), /* @__PURE__ */ React.createElement("button", { className: "cc-space cs-topic", title: r.title, disabled: r.private, onClick: () => pick([r], !selected.has(r.id)) }, r.title), /* @__PURE__ */ React.createElement("small", { className: "cs-date" }, r.time ? new Date(r.time).toLocaleDateString("zh-CN") : ""), !r.private && /* @__PURE__ */ React.createElement("button", { className: "cs-preview", onClick: () => preview(r), disabled: busy }, "预览"), /* @__PURE__ */ React.createElement(
+      return /* @__PURE__ */ React.createElement("div", { className: "cs-group" }, /* @__PURE__ */ React.createElement("div", { className: "cc-row cs-groupbar" }, /* @__PURE__ */ React.createElement(Check, { label: "选择工作区 " + workspace, ...{ rows, selected, pick } }), /* @__PURE__ */ React.createElement("button", { className: "cc-row cc-space", title: workspace, "aria-expanded": open, onClick: () => expand(!open) }, /* @__PURE__ */ React.createElement(Icon, { i: "down" }), /* @__PURE__ */ React.createElement("b", { className: "cs-title" }, short(workspace)), /* @__PURE__ */ React.createElement("small", null, kind, " · ", workspace)), /* @__PURE__ */ React.createElement("small", null, n.on, " / ", n.total)), open && rows.slice(0, limit2).map((r) => /* @__PURE__ */ React.createElement("div", { key: r.id, className: "cs-entry cc-row" + (r.private ? " cs-locked" : selected.has(r.id) ? " cs-on" : "") }, /* @__PURE__ */ React.createElement(Check, { label: "选择会话 " + r.title, rows: [r], ...{ selected, pick } }), /* @__PURE__ */ React.createElement("button", { className: "cc-space cs-topic", title: r.title, disabled: r.private, onClick: () => pick([r], !selected.has(r.id)) }, r.title), /* @__PURE__ */ React.createElement("small", { className: "cs-date" }, r.time ? new Date(r.time).toLocaleDateString("zh-CN") : ""), !r.private && /* @__PURE__ */ React.createElement("button", { className: "cs-preview", onClick: () => preview(r), disabled: busy }, "预览"), /* @__PURE__ */ React.createElement(
         "button",
         {
           className: "cs-private",
@@ -88,7 +353,7 @@
         },
         /* @__PURE__ */ React.createElement(Mark, { locked: r.private }),
         r.private ? "已排除" : "私人"
-      ))), open && rows.length > limit && /* @__PURE__ */ React.createElement("button", { onClick: () => more(limit + 50) }, "再显示 50 条 · 剩余 ", rows.length - limit));
+      ))), open && rows.length > limit2 && /* @__PURE__ */ React.createElement("button", { onClick: () => more(limit2 + 50) }, "再显示 50 条 · 剩余 ", rows.length - limit2));
     }
     return function Studio({ rpc, exit, sessions }) {
       const [stage, step] = useState("intro"), [profile, update] = useState(null);
@@ -358,7 +623,7 @@
   }
 
   // plugin/src/style.css
-  var style_default = ".cc{--ink:var(--dsw-alias-label-primary,#24272b);--muted:var(--dsw-alias-label-secondary,#787d84);--base:var(--dsw-alias-bg-base,white);--line:var(--dsw-alias-border-l3,#8883);--wash:color-mix(in srgb,var(--ink) 5%,transparent);--a:#4972df;--accent:color-mix(in srgb,#5385ff 72%,var(--ink));--soft:color-mix(in srgb,#5585f7 14%,transparent);color:var(--ink);font-size:14px;line-height:1.55;min-width:0}\n.cc *{box-sizing:border-box}\n.cc :is(h2,h3,p){margin:0}\n.cc button,.cc input,.cc select,.cc textarea{font:inherit;color:inherit}\n.cc button{display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;border:none;background:none;min-width:0;border-radius:8px;padding:6px 10px;flex:none;font-size:13px}\n.cc button:not(:disabled):hover{background:var(--wash)}\n.cc button:disabled{opacity:.46;cursor:default}\n.cc button.cc-primary{background:var(--a);color:white;padding:8px 15px;font-weight:500}\n.cc button.cc-primary:hover{background:#365cc4}\n.cc button.cc-outline{border:1px solid var(--line)}\n.cc .cc-icon{padding:5px}\n.cc svg{flex:none;display:block}\n.cc .cc-row{display:flex;align-items:center;gap:8px;min-width:0}\n.cc .cc-space{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}\n.cc .cc-row.cc-space,.cc .cc-person{justify-content:flex-start}\n.cc .cc-muted,.cc p,.cc small,.cc-meta{color:var(--muted)}\n.cc small{font-size:12px;display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:100%}\n.cc-stack{display:flex;flex-direction:column;gap:15px}\n.cc-side{flex:none;order:-1;margin:6px 4px;max-height:min(36vh,360px);overflow-y:auto;scrollbar-width:thin;padding:4px 0;border-block:1px solid var(--line)}\n.cc-side button{padding:5px 7px;line-height:1.45}\n.cc-side .cc-muted{font-size:12px}\n.cc-side .cc-contact{width:100%;justify-content:flex-start}\n.cc button[aria-current=page],.cc button.cc-person[aria-pressed=true]{background:var(--soft)}\n.cc button[aria-expanded=false] svg{transform:rotate(-90deg)}\n.cc-presence{width:7px;height:7px;background:#33b383;border-radius:50%}\n.cc-off{background:#d48c35}\n.cc-count{background:var(--a);color:white;border-radius:16px;padding:1px 6px;font-size:11px}\n.cc-avatar,.cc-logo{display:grid;place-items:center;flex:none;width:33px;height:33px;border-radius:11px;background:color-mix(in srgb,#2aa884 15%,transparent);color:color-mix(in srgb,#2aa884 65%,var(--ink));font-weight:600}\n.cc-team,.cc-logo,.cc-chip{background:var(--soft);color:var(--accent)}\n.cc-logo,.cc-empty .cc-avatar{width:56px;height:56px;border-radius:17px;font-size:24px}\n.cc-logo svg,.cc-empty svg{width:29px;height:29px}\n.cc-root{container:chat / inline-size;position:relative;display:flex;flex:1;width:100%;height:100%;min-height:0;overflow:hidden;background:var(--base)}\n.cc-main,.cc-thread,.cc-aside{min-width:0;min-height:0;display:flex;flex-direction:column;flex:1;overflow:auto}\n.cc-top,.cc-toolbar{min-height:52px;padding:10px 20px;border-bottom:1px solid var(--line);flex:none}\n.cc-top{font-size:13px}\n.cc-toolbar{min-height:67px}\n.cc-toolbar .cc-avatar{margin-right:4px}\n.cc-aside{flex:0 0 clamp(306px,32%,400px);border-left:1px solid var(--line);background:var(--base)}\n.cc-drawer{padding:20px;overflow:auto}\n.cc-error{background:color-mix(in srgb,#e28a39 13%,var(--base));padding:10px 16px;font-size:13px;text-align:center}\n.cc-toast{position:absolute;max-width:min(480px,96%);top:52px;left:50%;transform:translateX(-50%);border-radius:12px;border:1px solid var(--line);z-index:2}\n.cc-login,.cc-empty{width:min(355px,90%);margin:auto;padding:24px 0}\n.cc-empty{display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center}\n.cc-login h2{margin-bottom:-10px;font-size:23px}\n.cc-login p,.cc-note p{font-size:13px}\n.cc-login small,.cc-stack small,.cc-message>small{white-space:normal;overflow-wrap:anywhere}\n.cc-stack label{font-size:13px}\n.cc-stack :is(input:not([type=checkbox]),textarea),.cc select{width:100%;border:1px solid var(--line);border-radius:9px;padding:10px 12px;background:var(--wash);outline-color:var(--a);margin-top:5px;resize:vertical}\n.cc select{margin:0;font-size:12px;max-width:160px;padding:5px}\n.cc option{background:var(--base)}\n.cc-note,.cc-rule{padding:14px;background:var(--wash);border-radius:12px}\n.cc-note{background:color-mix(in srgb,#2aa884 10%,transparent)}\n.cc-note p{margin-top:6px}\n.cc-auto span{padding:3px;width:30px;background:color-mix(in srgb,var(--ink) 17%,transparent);border-radius:20px}\n.cc-auto span:before{content:'';display:block;background:white;border-radius:50%;width:12px;height:12px}\n.cc-auto[aria-pressed=true] span{background:var(--a)}\n.cc-auto[aria-pressed=true] span:before{margin-left:auto}\n.cc-feed{flex:1;min-height:90px;overflow:auto;scrollbar-width:thin}\n.cc-width{max-width:860px;width:100%;margin:0 auto;padding:0 28px}\n.cc-feed .cc-width{display:flex;flex-direction:column;min-height:100%}\n.cc button.cc-center{margin:12px auto}\n.cc-message{max-width:80%;margin:13px 0;display:flex;flex-direction:column;align-items:flex-start;gap:6px;overflow-wrap:anywhere}\n.cc-message.cc-mine{align-self:flex-end;align-items:flex-end}\n.cc-meta{font-size:12px;flex-wrap:wrap}\n.cc-chip{padding:1px 6px;border-radius:5px}\n.cc-quote{border-left:2px solid var(--line);padding-left:8px}\n.cc-bubble{background:var(--wash);padding:11px 15px;border-radius:4px 16px 16px 16px;white-space:pre-wrap;max-width:100%}\n.cc-mine .cc-bubble{background:var(--soft);border-radius:16px 4px 16px 16px}\n.cc-file{width:min(292px,100%);margin-top:4px;white-space:normal}\n.cc-file img{max-width:100%;max-height:260px;border-radius:10px;object-fit:contain}\n.cc-file .cc-space{white-space:normal}\n.cc-ops{flex-wrap:wrap}\n.cc-ops button{background:var(--wash);padding:4px 8px;font-size:12px}\n.cc-ops button:first-child{color:var(--accent);background:var(--soft)}\n.cc-bottom{padding-bottom:20px;padding-top:8px}\n.cc-compose{border:1px solid var(--line);padding:12px 14px;border-radius:17px;background:color-mix(in srgb,var(--ink) 3%,transparent)}\n.cc-compose:focus-within{border-color:var(--accent)}\n.cc-compose textarea{border:0;outline:0;resize:none;background:transparent;width:100%;padding:4px;color:var(--ink)}\n@container chat (max-width:850px){.cc-aside{position:absolute;inset:0 0 0 auto;width:min(100%,360px);box-shadow:-8px 0 32px #0001}.cc-width{padding-inline:15px}.cc-top,.cc-toolbar{padding:8px 12px;gap:3px}.cc-top button{padding:5px}.cc-message{max-width:94%}}\n@container chat (max-width:460px){.cc-top,.cc-toolbar,.cc-compose .cc-row{flex-wrap:wrap}.cc-top>.cc-space{flex-basis:100%}.cc-compose small{display:none}.cc select{max-width:125px}}\n.cc-private{position:absolute;inset:0 0 0 auto;width:min(100%,360px);box-shadow:-10px 0 42px #0002}\n.cc-file{min-width:min(260px,48cqw);width:auto}\n.cc-message{margin:10px 0}\n.cc-ops button{background:none;color:var(--muted);font-size:12px}\n.cc-ops button:first-child{color:var(--accent)}\n.cc-feed .cc-message.cc-mine{align-items:flex-end}\n.cc-root .cc-toolbar .cc-space{font-size:15px}\n";
+  var style_default = ".cc{--ink:var(--dsw-alias-label-primary,#24272b);--muted:var(--dsw-alias-label-secondary,#787d84);--base:var(--dsw-alias-bg-base,white);--line:var(--dsw-alias-border-l3,#8883);--wash:color-mix(in srgb,var(--ink) 5%,transparent);--a:#4972df;--accent:color-mix(in srgb,#5385ff 72%,var(--ink));--soft:color-mix(in srgb,#5585f7 14%,transparent);color:var(--ink);font-size:14px;line-height:1.55;min-width:0}\n.cc *{box-sizing:border-box}\n.cc :is(h2,h3,p){margin:0}\n.cc button,.cc input,.cc select,.cc textarea{font:inherit;color:inherit}\n.cc button{display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;border:none;background:none;min-width:0;border-radius:8px;padding:6px 10px;flex:none;font-size:13px}\n.cc button:not(:disabled):hover{background:var(--wash)}\n.cc button:disabled{opacity:.46;cursor:default}\n.cc button.cc-primary{background:var(--a);color:white;padding:8px 15px;font-weight:500}\n.cc button.cc-primary:hover{background:#365cc4}\n.cc button.cc-outline{border:1px solid var(--line)}\n.cc .cc-icon{padding:5px}\n.cc svg{flex:none;display:block}\n.cc .cc-row{display:flex;align-items:center;gap:8px;min-width:0}\n.cc .cc-space{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}\n.cc .cc-row.cc-space,.cc .cc-person{justify-content:flex-start}\n.cc .cc-muted,.cc p,.cc small,.cc-meta{color:var(--muted)}\n.cc small{font-size:12px;display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:100%}\n.cc-stack{display:flex;flex-direction:column;gap:15px}\n.cc-side{flex:none;order:-1;margin:6px 4px;max-height:min(36vh,360px);overflow-y:auto;scrollbar-width:thin;padding:4px 0;border-block:1px solid var(--line)}\n.cc-side button{padding:5px 7px;line-height:1.45}\n.cc-side .cc-muted{font-size:12px}\n.cc-side .cc-contact{width:100%;justify-content:flex-start}\n.cc button[aria-current=page],.cc button.cc-person[aria-pressed=true]{background:var(--soft)}\n.cc button[aria-expanded=false] svg{transform:rotate(-90deg)}\n.cc-presence{width:7px;height:7px;background:#33b383;border-radius:50%}\n.cc-off{background:#d48c35}\n.cc-count{background:var(--a);color:white;border-radius:16px;padding:1px 6px;font-size:11px}\n.cc-avatar,.cc-logo{display:grid;place-items:center;flex:none;width:33px;height:33px;border-radius:11px;background:color-mix(in srgb,#2aa884 15%,transparent);color:color-mix(in srgb,#2aa884 65%,var(--ink));font-weight:600}\n.cc-team,.cc-logo,.cc-chip{background:var(--soft);color:var(--accent)}\n.cc-logo,.cc-empty .cc-avatar{width:56px;height:56px;border-radius:17px;font-size:24px}\n.cc-logo svg,.cc-empty svg{width:29px;height:29px}\n.cc-root{container:chat / inline-size;position:relative;display:flex;flex:1;width:100%;height:100%;min-height:0;overflow:hidden;background:var(--base)}\n.cc-main,.cc-thread,.cc-aside{min-width:0;min-height:0;display:flex;flex-direction:column;flex:1;overflow:auto}\n.cc-top,.cc-toolbar{min-height:52px;padding:10px 20px;border-bottom:1px solid var(--line);flex:none}\n.cc-top{font-size:13px}\n.cc-toolbar{min-height:67px}\n.cc-toolbar .cc-avatar{margin-right:4px}\n.cc-aside{flex:0 0 clamp(306px,32%,400px);border-left:1px solid var(--line);background:var(--base)}\n.cc-drawer{padding:20px;overflow:auto}\n.cc-error{background:color-mix(in srgb,#e28a39 13%,var(--base));padding:10px 16px;font-size:13px;text-align:center}\n.cc-toast{position:absolute;max-width:min(480px,96%);top:52px;left:50%;transform:translateX(-50%);border-radius:12px;border:1px solid var(--line);z-index:2}\n.cc-login,.cc-empty{width:min(355px,90%);margin:auto;padding:24px 0}\n.cc-empty{display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center}\n.cc-login h2{margin-bottom:-10px;font-size:23px}\n.cc-login p,.cc-note p{font-size:13px}\n.cc-login small,.cc-stack small,.cc-message>small{white-space:normal;overflow-wrap:anywhere}\n.cc-stack label{font-size:13px}\n.cc-stack :is(input:not([type=checkbox]),textarea),.cc select{width:100%;border:1px solid var(--line);border-radius:9px;padding:10px 12px;background:var(--wash);outline-color:var(--a);margin-top:5px;resize:vertical}\n.cc select{margin:0;font-size:12px;max-width:160px;padding:5px}\n.cc option{background:var(--base)}\n.cc-note,.cc-rule{padding:14px;background:var(--wash);border-radius:12px}\n.cc-note{background:color-mix(in srgb,#2aa884 10%,transparent)}\n.cc-note p{margin-top:6px}\n.cc-auto span{padding:3px;width:30px;background:color-mix(in srgb,var(--ink) 17%,transparent);border-radius:20px}\n.cc-auto span:before{content:'';display:block;background:white;border-radius:50%;width:12px;height:12px}\n.cc-auto[aria-pressed=true] span{background:var(--a)}\n.cc-auto[aria-pressed=true] span:before{margin-left:auto}\n.cc-feed{flex:1;min-height:90px;overflow:auto;scrollbar-width:thin}\n.cc-width{max-width:860px;width:100%;margin:0 auto;padding:0 28px}\n.cc-feed .cc-width{display:flex;flex-direction:column;min-height:100%}\n.cc button.cc-center{margin:12px auto}\n.cc-message{max-width:80%;margin:13px 0;display:flex;flex-direction:column;align-items:flex-start;gap:6px;overflow-wrap:anywhere}\n.cc-message.cc-mine{align-self:flex-end;align-items:flex-end}\n.cc-meta{font-size:12px;flex-wrap:wrap}\n.cc-chip{padding:1px 6px;border-radius:5px}\n.cc-quote{border-left:2px solid var(--line);padding-left:8px}\n.cc-bubble{background:var(--wash);padding:11px 15px;border-radius:4px 16px 16px 16px;white-space:pre-wrap;max-width:100%}\n.cc-mine .cc-bubble{background:var(--soft);border-radius:16px 4px 16px 16px}\n.cc-file{width:min(292px,100%);margin-top:4px;white-space:normal}\n.cc-file img{max-width:100%;max-height:260px;border-radius:10px;object-fit:contain}\n.cc-file .cc-space{white-space:normal}\n.cc-ops{flex-wrap:wrap}\n.cc-ops button{background:var(--wash);padding:4px 8px;font-size:12px}\n.cc-ops button:first-child{color:var(--accent);background:var(--soft)}\n.cc-bottom{padding-bottom:20px;padding-top:8px}\n.cc-compose{border:1px solid var(--line);padding:12px 14px;border-radius:17px;background:color-mix(in srgb,var(--ink) 3%,transparent)}\n.cc-compose:focus-within{border-color:var(--accent)}\n.cc-compose textarea{border:0;outline:0;resize:none;background:transparent;width:100%;padding:4px;color:var(--ink)}\n@container chat (max-width:850px){.cc-aside{position:absolute;inset:0 0 0 auto;width:min(100%,360px);box-shadow:-8px 0 32px #0001}.cc-width{padding-inline:15px}.cc-top,.cc-toolbar{padding:8px 12px;gap:3px}.cc-top button{padding:5px}.cc-message{max-width:94%}}\n@container chat (max-width:460px){.cc-top,.cc-toolbar,.cc-compose .cc-row{flex-wrap:wrap}.cc-top>.cc-space{flex-basis:100%}.cc-compose small{display:none}.cc select{max-width:125px}}\n.cc-private{position:absolute;inset:0 0 0 auto;width:min(100%,360px);box-shadow:-10px 0 42px #0002}\n.cc-file{min-width:min(260px,48cqw);width:auto}\n.cc-message{margin:10px 0}\n.cc-ops button{background:none;color:var(--muted);font-size:12px}\n.cc-ops button:first-child{color:var(--accent)}\n.cc-feed .cc-message.cc-mine{align-items:flex-end}\n.cc-root .cc-toolbar .cc-space{font-size:15px}\n.cc button.cc-file-link{max-width:100%;gap:4px;vertical-align:baseline;color:var(--accent);padding:0 2px;font-size:inherit;text-align:left;white-space:normal;overflow-wrap:anywhere;text-decoration:underline;text-underline-offset:3px}\n.cc .cc-file-link svg{width:15px;height:15px}\n.cc .cc-file-link span{min-width:0}\n.cc .cc-viewer{margin:auto;padding:0;width:min(820px,92vw);max-height:86vh;overflow:hidden;border:1px solid var(--line);border-radius:14px;background:var(--base);color:var(--ink);box-shadow:0 12px 48px #0002;white-space:normal}\n.cc .cc-viewer::backdrop{background:#10131b66}\n.cc .cc-viewer header{padding:14px 18px;border-bottom:1px solid var(--line)}\n.cc .cc-view-content{overflow:auto;max-height:calc(86vh - 85px);padding:20px}\n.cc .cc-view-content img{display:block;max-width:100%;max-height:68vh;margin:auto;object-fit:contain}\n.cc .cc-view-content pre{margin:0;font:inherit;line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere}\n.cc .cc-view-content table{width:100%;margin-top:12px;border-collapse:collapse;font-size:14px}\n.cc .cc-view-content td{padding:10px 14px;border:1px solid var(--line);min-width:90px;max-width:420px;white-space:pre-wrap;overflow-wrap:anywhere}\n.cc .cc-view-content tr:first-child{background:var(--wash);font-weight:600}\n";
 
   // plugin/package.json
   var name = "@yangyuchen/chiefchat";
@@ -393,6 +658,7 @@
     const stamp = (n) => new Date(n).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
     const size = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.ceil(n / 1024) + " KB";
     const paths = {
+      file: "M5 3h9l5 5v13H5z M14 3v6h5",
       chat: "M4 4h16v12H9l-5 4z M8 9h8m-8 3h5",
       plus: "M12 5v14M5 12h14",
       close: "M6 6l12 12M18 6 6 18",
@@ -509,49 +775,36 @@
           lock(false);
         }
       };
-      return /* @__PURE__ */ React.createElement("div", { className: "cc-stack" }, /* @__PURE__ */ React.createElement("div", { className: "cc-note" }, /* @__PURE__ */ React.createElement("b", null, "仅本人可见"), /* @__PURE__ */ React.createElement("p", null, "下方内容和已保存的 Chief 档案会交给 DSH 主机上的本地模型。未配置时仅查自己的公开问答。不会读取附件或执行操作。")), /* @__PURE__ */ React.createElement("label", null, "回复偏好", /* @__PURE__ */ React.createElement("textarea", { rows: 2, maxLength: 600, value: style, onChange: (e) => prefer(e.target.value) })), /* @__PURE__ */ React.createElement("label", null, "私下提问", /* @__PURE__ */ React.createElement("textarea", { rows: 5, maxLength: 4e3, value: question, onChange: (e) => change2(e.target.value) })), /* @__PURE__ */ React.createElement("button", { className: "cc-primary", disabled: busy || !question.trim(), onClick: ask }, busy ? "起草中…" : "仅问本机"), error && /* @__PURE__ */ React.createElement("p", null, error), answer && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "cc-rule", style: { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } }, answer), /* @__PURE__ */ React.createElement("button", { className: "cc-outline", onClick: () => put(answer) }, "放入外发草稿"), /* @__PURE__ */ React.createElement("small", null, "请核对内容，发送后对方会看到本人身份。")));
+      return /* @__PURE__ */ React.createElement("div", { className: "cc-stack" }, /* @__PURE__ */ React.createElement("div", { className: "cc-note" }, /* @__PURE__ */ React.createElement("b", null, "仅本人可见"), /* @__PURE__ */ React.createElement("p", null, "下方内容和已保存的 Chief 档案会交给 DSH 主机上的本地模型。未配置时仅查自己的公开问答。不会读取附件或执行操作。")), /* @__PURE__ */ React.createElement("label", null, "回复偏好", /* @__PURE__ */ React.createElement("textarea", { rows: 2, maxLength: 600, value: style, onChange: (e) => prefer(e.target.value) })), /* @__PURE__ */ React.createElement("label", null, "私下提问", /* @__PURE__ */ React.createElement("textarea", { rows: 5, maxLength: 4e3, value: question, onChange: (e) => change2(e.target.value) })), /* @__PURE__ */ React.createElement("button", { className: "cc-primary", disabled: busy || !question.trim(), onClick: ask }, busy ? "起草中…" : "仅问本机"), error && /* @__PURE__ */ React.createElement("p", null, error), answer && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "cc-rule", style: { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } }, /* @__PURE__ */ React.createElement(MessageFiles, { text: answer, own: true })), /* @__PURE__ */ React.createElement("button", { className: "cc-outline", onClick: () => put(answer) }, "放入外发草稿"), /* @__PURE__ */ React.createElement("small", null, "请核对内容，发送后对方会看到本人身份。")));
     }
-    function Attachment({ m }) {
-      const [src, url] = useState("");
-      const [busy, lock] = useState(false);
-      const live = useRef(true);
-      useEffect(() => {
-        live.current = true;
-        return () => {
-          live.current = false;
-        };
-      }, []);
-      useEffect(() => () => {
-        if (src) URL.revokeObjectURL(src);
-      }, [src]);
-      const load = (preview) => run(async () => {
-        lock(true);
-        try {
-          const blob = await api("files/" + m.seq, null, true);
-          if (!live.current) return;
-          const address = URL.createObjectURL(blob);
-          if (preview) url(address);
-          else {
-            const a = document.createElement("a");
-            a.href = address;
-            a.download = m.filename;
-            document.body.append(a);
-            a.click();
-            a.remove();
-            setTimeout(() => URL.revokeObjectURL(address), 3e4);
-          }
-        } finally {
-          lock(false);
-        }
-      });
-      return /* @__PURE__ */ React.createElement("div", { className: "cc-file" }, src && /* @__PURE__ */ React.createElement("img", { src, alt: m.filename }), /* @__PURE__ */ React.createElement("div", { className: "cc-row" }, /* @__PURE__ */ React.createElement("span", { className: "cc-space" }, m.filename, /* @__PURE__ */ React.createElement("small", null, size(m.size))), m.mime.startsWith("image/") && !src && /* @__PURE__ */ React.createElement("button", { disabled: busy, onClick: () => load(true) }, "预览"), /* @__PURE__ */ React.createElement("button", { disabled: busy, onClick: () => load(false), title: "下载 " + m.filename, "aria-label": "下载 " + m.filename }, /* @__PURE__ */ React.createElement(Icon, { i: "download" }))));
-    }
+    const attachment = (m) => api("files/" + m.seq, null, true);
+    const MessageFiles = fileUI(React, Icon, Tool, {
+      attachment,
+      size,
+      download: (m) => run(async () => {
+        const address = URL.createObjectURL(await attachment(m));
+        const a = document.createElement("a");
+        a.href = address;
+        a.download = m.filename;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(address), 3e4);
+      }),
+      async local(path, signal) {
+        const id = Object.values(ctx.get("sessions").list.getSnapshot().byId).find((s) => s.retainedBy?.mainView)?.id;
+        if (!id) throw Object.assign(Error(), { userMessage: "请先在 DSH 打开对应工作区的会话，再返回团队通讯预览本机文件。" });
+        const result = await ctx.get("remote").workspaceFiles.readBytes(id, path, {}, signal);
+        if (!result.ok) throw Object.assign(Error(), { userMessage: "无法读取本机文件，请检查当前工作区、文件路径和访问权限。" });
+        return new Blob([result.value.data]);
+      }
+    });
     function Thread({ db, r }) {
       const path = "rooms/" + r.id + "/";
       const { side } = useChat();
       const [question, ask] = useState("");
       const [rows, list] = useState([]), [more, hasMore] = useState(false);
-      const [text, write] = useState(""), [file, attach] = useState(null), [target, mention] = useState(""), [reply, quote] = useState(null);
+      const [text, write] = useState(""), [file, attach] = useState(null), [target2, mention] = useState(""), [reply, quote] = useState(null);
       const [busy, lock] = useState(false), [offlineError, setError] = useState(false);
       const field = useRef(), scroll = useRef(), bottom = useRef(true);
       const picker = useRef(), retry = useRef(null);
@@ -610,12 +863,12 @@
         if (busy || !text.trim() && !file) return;
         lock(true);
         try {
-          const key = JSON.stringify([text, target, reply?.seq]);
+          const key = JSON.stringify([text, target2, reply?.seq]);
           if (retry.current?.key !== key || retry.current?.file !== file) {
             const client = Array.from(crypto.getRandomValues(new Uint8Array(16)), (v) => v.toString(16).padStart(2, "0")).join("");
             retry.current = { client, key, file };
           }
-          const payload = { body: text.trim(), target, reply: reply?.seq, client: retry.current.client };
+          const payload = { body: text.trim(), target: target2, reply: reply?.seq, client: retry.current.client };
           let body = payload;
           if (file) {
             body = new FormData();
@@ -648,7 +901,7 @@
         bottom.current = s.scrollHeight - s.scrollTop - s.clientHeight < 50;
       } }, /* @__PURE__ */ React.createElement("div", { className: "cc-width" }, more && rows.length > 0 && /* @__PURE__ */ React.createElement("button", { className: "cc-center", onClick: previous }, "更早的消息"), offlineError && /* @__PURE__ */ React.createElement("button", { className: "cc-center", onClick: () => run(refresh) }, "重试加载"), !rows.length && !offlineError && /* @__PURE__ */ React.createElement("div", { className: "cc-empty" }, /* @__PURE__ */ React.createElement(Avatar, { text: title(db, r), group: r.grouped }), /* @__PURE__ */ React.createElement("h3", null, title(db, r)), /* @__PURE__ */ React.createElement("p", null, "开始对话，或发送图片和文件。")), rows.map((m) => {
         const original = rows.find((x) => x.seq === m.reply);
-        return /* @__PURE__ */ React.createElement("div", { key: m.seq, className: "cc-message" + (m.sender === db.me ? " cc-mine" : "") }, /* @__PURE__ */ React.createElement("div", { className: "cc-row cc-meta" }, who(db, m.sender), /* @__PURE__ */ React.createElement("span", { className: m.kind === "chief" ? "cc-chip" : "" }, m.kind === "chief" ? "Chief 代答" : "本人"), /* @__PURE__ */ React.createElement("small", null, stamp(m.at))), m.reply && /* @__PURE__ */ React.createElement("small", { className: "cc-quote" }, "回复 · ", original?.body?.slice(0, 65) || original?.filename || "#" + m.reply), /* @__PURE__ */ React.createElement("div", { className: "cc-bubble" }, !!r.grouped && m.target && /* @__PURE__ */ React.createElement("b", null, "@", who(db, m.target), "的 Chief "), m.body, m.filename && /* @__PURE__ */ React.createElement(Attachment, { m })), !!m.pending && /* @__PURE__ */ React.createElement(React.Fragment, null, m.approved && /* @__PURE__ */ React.createElement("small", null, m.due ? "即将代答" : "授权答复", " · ", m.approved), /* @__PURE__ */ React.createElement("div", { className: "cc-row cc-ops" }, m.approved && !m.due && /* @__PURE__ */ React.createElement("button", { onClick: () => act(m, "answer") }, "让 Chief 回答"), /* @__PURE__ */ React.createElement("button", { onClick: () => act(m, "take") }, m.due ? "本人接管" : "本人回复"), m.body && /* @__PURE__ */ React.createElement("button", { onClick: () => {
+        return /* @__PURE__ */ React.createElement("div", { key: m.seq, className: "cc-message" + (m.sender === db.me ? " cc-mine" : "") }, /* @__PURE__ */ React.createElement("div", { className: "cc-row cc-meta" }, who(db, m.sender), /* @__PURE__ */ React.createElement("span", { className: m.kind === "chief" ? "cc-chip" : "" }, m.kind === "chief" ? "Chief 代答" : "本人"), /* @__PURE__ */ React.createElement("small", null, stamp(m.at))), m.reply && /* @__PURE__ */ React.createElement("small", { className: "cc-quote" }, "回复 · ", original?.body?.slice(0, 65) || original?.filename || "#" + m.reply), /* @__PURE__ */ React.createElement("div", { className: "cc-bubble" }, !!r.grouped && m.target && /* @__PURE__ */ React.createElement("b", null, "@", who(db, m.target), "的 Chief "), /* @__PURE__ */ React.createElement(MessageFiles, { text: m.body, own: m.sender === db.me && m.kind === "human", shared: m.filename ? m : null })), !!m.pending && /* @__PURE__ */ React.createElement(React.Fragment, null, m.approved && /* @__PURE__ */ React.createElement("small", null, m.due ? "即将代答" : "授权答复", " · ", m.approved), /* @__PURE__ */ React.createElement("div", { className: "cc-row cc-ops" }, m.approved && !m.due && /* @__PURE__ */ React.createElement("button", { onClick: () => act(m, "answer") }, "让 Chief 回答"), /* @__PURE__ */ React.createElement("button", { onClick: () => act(m, "take") }, m.due ? "本人接管" : "本人回复"), m.body && /* @__PURE__ */ React.createElement("button", { onClick: () => {
           ask(m.body);
           set({ side: "private" });
         } }, "私下问"), /* @__PURE__ */ React.createElement("button", { onClick: () => act(m, "ignore") }, "忽略"))));
@@ -683,7 +936,7 @@
       ), /* @__PURE__ */ React.createElement("div", { className: "cc-row" }, /* @__PURE__ */ React.createElement("input", { ref: picker, hidden: true, "aria-label": "选择文件", type: "file", onChange: (e) => {
         choose(e.target.files[0]);
         e.target.value = "";
-      } }), /* @__PURE__ */ React.createElement(Tool, { i: "attach", name: "图片或文件", onClick: () => picker.current.click() }), r.grouped ? /* @__PURE__ */ React.createElement("select", { "aria-label": "点名分身", value: target, disabled: busy, onChange: (e) => mention(e.target.value) }, /* @__PURE__ */ React.createElement("option", { value: "" }, "@ 指定 Chief"), r.members.filter((x) => x !== db.me).map((x) => /* @__PURE__ */ React.createElement("option", { key: x, value: x }, who(db, x), " · ", x))) : /* @__PURE__ */ React.createElement("small", null, "本人发送"), /* @__PURE__ */ React.createElement("span", { className: "cc-space" }), /* @__PURE__ */ React.createElement("small", null, "12 MiB"), /* @__PURE__ */ React.createElement("button", { className: "cc-primary cc-row", onClick: send, disabled: busy || !file && !text.trim() }, /* @__PURE__ */ React.createElement(Icon, { i: "send" }), busy ? "发送中" : "发送"))))), side === "private" && /* @__PURE__ */ React.createElement("aside", { className: "cc-aside cc-private" }, /* @__PURE__ */ React.createElement("div", { className: "cc-row cc-top" }, /* @__PURE__ */ React.createElement("b", { className: "cc-space" }, "私下问 · 起草回复"), /* @__PURE__ */ React.createElement(Tool, { i: "close", name: "关闭私下问", onClick: () => set({ side: "" }) })), /* @__PURE__ */ React.createElement("div", { className: "cc-drawer" }, /* @__PURE__ */ React.createElement(Private, { db, key: question, initial: question, put: (answer) => {
+      } }), /* @__PURE__ */ React.createElement(Tool, { i: "attach", name: "图片或文件", onClick: () => picker.current.click() }), r.grouped ? /* @__PURE__ */ React.createElement("select", { "aria-label": "点名分身", value: target2, disabled: busy, onChange: (e) => mention(e.target.value) }, /* @__PURE__ */ React.createElement("option", { value: "" }, "@ 指定 Chief"), r.members.filter((x) => x !== db.me).map((x) => /* @__PURE__ */ React.createElement("option", { key: x, value: x }, who(db, x), " · ", x))) : /* @__PURE__ */ React.createElement("small", null, "本人发送"), /* @__PURE__ */ React.createElement("span", { className: "cc-space" }), /* @__PURE__ */ React.createElement("small", null, "12 MiB"), /* @__PURE__ */ React.createElement("button", { className: "cc-primary cc-row", onClick: send, disabled: busy || !file && !text.trim() }, /* @__PURE__ */ React.createElement(Icon, { i: "send" }), busy ? "发送中" : "发送"))))), side === "private" && /* @__PURE__ */ React.createElement("aside", { className: "cc-aside cc-private" }, /* @__PURE__ */ React.createElement("div", { className: "cc-row cc-top" }, /* @__PURE__ */ React.createElement("b", { className: "cc-space" }, "私下问 · 起草回复"), /* @__PURE__ */ React.createElement(Tool, { i: "close", name: "关闭私下问", onClick: () => set({ side: "" }) })), /* @__PURE__ */ React.createElement("div", { className: "cc-drawer" }, /* @__PURE__ */ React.createElement(Private, { db, key: question, initial: question, put: (answer) => {
         write((t) => (t ? t + "\n" + answer : answer).slice(0, 4e3));
         set({ side: "" });
         field.current?.focus();
@@ -706,7 +959,7 @@
         show({ side: data ? "chief" : "" });
       } }, data ? "Chief 接待设置" : "连接团队"));
     }
-    return { inject: ["slots", "layout", "connection", "sessions"], apply(context) {
+    return { inject: ["slots", "layout", "connection", "sessions", "remote", "remote.workspaceFiles"], apply(context) {
       ctx = context;
       ctx.effect(() => {
         const style = document.createElement("style");
