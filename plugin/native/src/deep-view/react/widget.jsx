@@ -1028,6 +1028,7 @@ function BadgeNode({ node, lookup }) {
 }
 
 function CardImage({ src, alt, caption, t, resolveImage }) {
+  const { Image = 'img' } = useViewUi()
   const remote = /^https:\/\//i.test(src)
   const [url, setUrl] = useState(remote ? src : undefined)
   const [failed, setFailed] = useState(false)
@@ -1056,7 +1057,7 @@ function CardImage({ src, alt, caption, t, resolveImage }) {
             {!remote && <button type="button" onClick={() => setReaderTick(tick => tick + 1)}>{t('Retry')}</button>}
           </div>
         : url === undefined ? null
-          : <img className="dvui-image-img" src={url} alt={alt} loading="lazy" onError={() => {
+          : <Image className="dvui-image-img" src={url} alt={alt} loading="lazy" onError={() => {
             if (!remote && !inline && resolveImage?.inline) setInline(true)
             else setFailed(true)
           }} />}

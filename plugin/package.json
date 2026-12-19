@@ -1,6 +1,6 @@
 {
   "name": "@yangyuchen/chiefchat",
-  "version": "0.3.0-alpha.4",
+  "version": "0.3.0-alpha.5",
   "type": "module",
   "description": "ChiefChat · 本地 Bot、群聊与团队通讯",
   "keywords": [
@@ -74,7 +74,7 @@
     }
   },
   "chiefchat": {
-    "nativeVersion": "0.5.8",
+    "nativeVersion": "0.5.9",
     "teamVersion": "0.2.5"
   },
   "files": [

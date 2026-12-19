@@ -28,7 +28,7 @@ npm ci
 npm run pack
 ```
 
-构建和测试均使用已提交的 `plugin/native/` 运行时。该目录来自 `standalone/native.json` 锁定的 Native 归档，去除了 node_modules。原始许可和声明随包保留。客户端由 `build.mjs` 组合，只向 DSH 注册一次。默认打包在临时目录中按 plugin/package-lock.json 安装运行依赖，不修改用户链接的目录中的依赖。已有匹配的 Native 归档时也可以运行 `npm run pack:standalone -- /path/to/yangyuchen-ds-bot-native-0.5.8.tgz` 复用其中的依赖，构建时核验 SHA-256。两种方式均生成一体化插件。
+构建和测试均使用已提交的 `plugin/native/` 运行时。该目录来自 `standalone/native.json` 锁定的 Native 归档，去除了 node_modules。原始许可和声明随包保留。客户端由 `build.mjs` 组合，只向 DSH 注册一次。默认打包在临时目录中按 plugin/package-lock.json 安装运行依赖，不修改用户链接的目录中的依赖。已有匹配的 Native 归档时也可以运行 `npm run pack:standalone -- /path/to/yangyuchen-ds-bot-native-0.5.9.tgz` 复用其中的依赖，构建时核验 SHA-256。两种方式均生成一体化插件。
 
 ## 已验证范围
 

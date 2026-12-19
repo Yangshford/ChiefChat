@@ -63,6 +63,7 @@ export function fileUI(React,Icon,Tool,{local,attachment,download,size}){
   function Preview({file,close}){
     const ref=useRef()
     const [data,show]=useState(null)
+    const [actual,setActual]=useState(false)
     useEffect(()=>{
       const dialog=ref.current
       const request=new AbortController()
@@ -99,7 +100,10 @@ export function fileUI(React,Icon,Tool,{local,attachment,download,size}){
       <div className="cc-view-content">
         {!data&&<p>正在读取文件…</p>}
         {data?.error&&<p role="alert">{data.error}{file.shared?' 可以下载原件。':''}</p>}
-        {data?.url&&<Picture key={data.url} src={data.url} blob={data.blob} alt={file.name} failed={()=>show({error:'图片加载失败。'})}/>}
+        {data?.url&&<button className="cc-zoom" type="button" aria-pressed={actual}
+          title={actual?'适应窗口':'原始大小'} onClick={()=>setActual(!actual)}>
+          <Picture key={data.url} src={data.url} blob={data.blob} alt={file.name} failed={()=>show({error:'图片加载失败。'})}/>
+        </button>}
         {data?.text!==undefined&&<><pre>{data.text||'空文件'}</pre>{data.truncated&&<small>仅显示前 256 KiB。</small>}</>}
         {table&&<><p>{table.name} · 仅显示单元格内容{table.truncated?'，已截断':''}</p>
           <table><tbody>{table.rows.map((row,i)=><tr key={i}>{Array.from({length:table.cols},(_,j)=><td key={j}>{row[j]}</td>)}</tr>)}</tbody></table></>}

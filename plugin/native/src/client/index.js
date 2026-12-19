@@ -17,7 +17,7 @@ import {
   sectionFoldWrites,
   startComputerBridge,
 } from './team-core/index.js'
-import { themeCss, registry, registerShape, registerTheme, allThemes, themesOf, layoutOf, effectsOf, widthOf, flatWidthOf } from './themes.js'
+import { themeCss, registry, registerShape, registerTheme, allThemes, themesOf, effectsOf, widthOf, flatWidthOf } from './themes.js'
 import { MENTION_ORIGIN, currentPart } from './text.js'
 import { createEarlierContinuation, jumpToMessageThroughHistory, messageJumpTarget, sessionHistoryPaging } from './message-jump.js'
 import { SHELL_CSS, CONVERSATION_CSS, botOwnCss, installStyles, installCompiledStyles } from './styles.js'
@@ -371,11 +371,12 @@ export function apply(ctx, options) {
       const id = themes[prefs.theme] ? prefs.theme : 'deepseek'
       const accent = isHex(prefs.accent) ? prefs.accent : undefined
       const motion = lowPower() ? 'quiet' : prefs.motion === 'quiet' || prefs.motion === 'lively' ? prefs.motion : 'normal'
-      const layout = layoutOf(prefs)
+      const { bubbles, fontSize } = nativePrefs.getSnapshot()
+      const layout = bubbles ? 'bubble' : 'flat'
       const effects = lowPower() ? 'off' : effectsOf(prefs)
       const width = widthOf(prefs)
       const flatWidth = flatWidthOf(prefs)
-      const next = `${id}|${JSON.stringify(themes[id])}|${accent ?? ''}|${motion}|${layout}|${effects}|${width}|${flatWidth}|${registry.getSnapshot()}`
+      const next = `${id}|${JSON.stringify(themes[id])}|${accent ?? ''}|${motion}|${layout}|${fontSize}|${effects}|${width}|${flatWidth}|${registry.getSnapshot()}`
       if (next === key) return
       key = next
       if (document.body.dataset.btMotion !== motion) document.body.dataset.btMotion = motion
@@ -388,6 +389,7 @@ export function apply(ctx, options) {
       if (document.body.style.getPropertyValue('--bt-flat-w') !== flatW) document.body.style.setProperty('--bt-flat-w', flatW)
       // Never override DSH theme tokens, background, user styles or chrome.
       style.textContent = botOwnCss(themeCss({ ...themes[id], css: '' }, accent))
+        + (fontSize ? 'html body{--bt-content-fs:' + fontSize + 'px}' : '')
     }
     render()
     const offRoster = roster.subscribe(render)
