@@ -4,6 +4,35 @@
 
 **插件 0.2.4 · 消息服务 0.1.0** · [下载离线插件](https://github.com/Yangshford/ChiefChat/releases/download/v0.2.4/yangyuchen-chiefchat-0.2.4.tgz) · [创建自己的数字分身-初始化](docs/initialization.md) · [部署与备份](docs/deploy.md) · [接口与权限](docs/protocol.md)
 
+## 团队看板预览
+
+看板需要安装 [ChiefChat 0.3.0-alpha.4 试用版](https://github.com/Yangshford/ChiefChat/tree/feat/team-dashboard#从源码安装)。本页的 0.2.4 稳定版仅提供团队通讯。
+
+从 DSH 左侧打开「ChiefChat 看板」，可以查看 Bot 运行状态、近 7 天用量和即将执行的任务。点击成员卡片上的「进入会话」，就能直接找对应的 Bot 或群聊。
+
+![团队看板演示环境，Chief、周报助手、代码审查、交付跟踪和一个 Bot 群聊同屏展示](docs/team-dashboard.png)
+
+<details>
+<summary>查看更多截图 · 本地模式、Linux 桌面端和看板设置</summary>
+
+**DSH 网页端 · 深色模式**（0.3.0-alpha.4）
+
+未登录团队通讯时，侧栏只显示本地看板、Bot 和群聊入口。
+
+![未登录团队通讯时的 Chief 看板和工作区](docs/dashboard-web.png)
+
+**Agents Anywhere Linux 桌面端 · 浅色模式**（0.3.0-alpha.3）
+
+![浅色看板显示 Chief 的模型、权限、工作文件夹和定时任务](docs/dashboard-desktop.png)
+
+**看板设置**（0.3.0-alpha.4）
+
+![Bot 默认配置与记忆、模型分配、连接器、侧栏和性能设置](docs/dashboard-settings.png)
+
+</details>
+
+## 团队通讯 · 图片和文件传输
+
 ![两个测试账号之间传输图片和文件](docs/transfer.png)
 
 ## 先跑通两台电脑
