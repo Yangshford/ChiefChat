@@ -1,0 +1,26 @@
+# Mounts the Bot team host plugin; the browser half is discovered through the
+# package's dsh.client manifest and ./client export.
+- insert:
+    - id: bot
+      name: '@yangyuchen/ds-bot-native'
+      config:
+        codeMode:
+          enabled: false
+    # Web search with the current conversation route's own key, else a keyless
+    # results-page fallback (see README "Web search").
+    - id: web-search-auto
+      name: '@yangyuchen/ds-bot-native/web-search'
+    # Web fetch with browser-compatible headers, safe cross-origin redirects,
+    # and an isolated browser fallback for WAF-protected or JS-rendered pages.
+    - id: web-fetch-auto
+      name: '@yangyuchen/ds-bot-native/web-fetch'
+
+# A config override replaces the whole entry config, so searchProvider and
+# fetchProvider are both stated. A profile patch that names another
+# searchProvider or fetchProvider wins over this one. Turning off web-search-auto
+# or web-fetch-auto alone leaves this row on "auto", and every call then fails;
+# the profile must name another provider too (see README "Web search").
+- id: web
+  config:
+    searchProvider: auto
+    fetchProvider: auto
