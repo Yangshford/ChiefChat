@@ -7,7 +7,7 @@ const entry = (id, needs) => `window.__ModuleLoader__.load({
   id: '${id}',
   factory(require) {
     const ui = require('react')
-    return {inject: ${JSON.stringify(needs)}, apply(ctx) { ctx.mount('${id}', ui) }}
+    return {inject: ${JSON.stringify(needs)}, TeamDashboard: ui, apply(ctx, options) { ctx.mount('${id}', ui, options) }}
   }
 })`
 const bot = entry('@yangyuchen/ds-bot-native', ['slots','sessions','uiSession'])
@@ -27,7 +27,14 @@ test('one client registers both features once on the same DSH context', async ()
   })
   assert.deepEqual([...client.inject],['slots','sessions','uiSession','connection'])
   const mounts = []
-  await client.apply({mount(name,ui) {assert.equal(ui,react);mounts.push(name)}})
+  await client.apply({mount(name,ui,options) {
+    assert.equal(ui,react)
+    if (name.endsWith('/ds-bot-native')) {
+      assert.equal(options.dashboard.title,'ChiefChat')
+      assert.equal(options.dashboard.extra,react)
+    } else assert.equal(options,undefined)
+    mounts.push(name)
+  }})
   assert.deepEqual(mounts,['@yangyuchen/ds-bot-native','@yangyuchen/chiefchat'])
 })
 

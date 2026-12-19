@@ -1,3 +1,5 @@
+> 看板试用版 0.3.0-alpha.2 的[界面与构建说明](docs/standalone.md#团队看板)。本地 Bot 和团队通讯共用一个安装包。
+
 # ChiefChat · 团队通讯
 
 > 此开发分支正在验证[单插件替代 Native](docs/standalone.md)。当前日常使用请只安装 [DS Bot Native 0.5.7](https://github.com/Yangshford/DS-Bot-Native/releases/tag/v0.5.7)。下面是 ChiefChat 0.2.4 原有通讯版的用法。

@@ -1075,7 +1075,14 @@
         show({ side: data ? "chief" : "" });
       } }, data ? "Chief 接待设置" : "连接团队"));
     }
-    return { inject: ["slots", "layout", "connection", "sessions", "remote", "remote.workspaceFiles"], apply(context) {
+    function TeamDashboard() {
+      const { data, offline } = useChat();
+      const rooms = data?.rooms ?? [];
+      const groups2 = rooms.filter((r) => r.grouped);
+      const unread = rooms.reduce((sum, r) => sum + (r.unread || 0), 0);
+      return /* @__PURE__ */ React.createElement("div", { className: "bt-board-grid" }, /* @__PURE__ */ React.createElement("section", { className: "bt-board-box" }, /* @__PURE__ */ React.createElement("div", { className: "bt-board-line" }, /* @__PURE__ */ React.createElement("strong", null, "团队通讯"), /* @__PURE__ */ React.createElement("span", null, !data ? "未连接" : offline ? "连接中断" : "已连接")), data ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "bt-board-rule" }, /* @__PURE__ */ React.createElement("span", null, "同事单聊 ", rooms.length - groups2.length, "　同事群聊 ", groups2.length), /* @__PURE__ */ React.createElement("b", null, "未读 ", unread)), rooms.map((r) => /* @__PURE__ */ React.createElement("div", { className: "bt-board-rule", key: r.id }, /* @__PURE__ */ React.createElement("button", { className: "bt-board-more", onClick: () => show({ room: r.id }) }, title(data, r)), /* @__PURE__ */ React.createElement("span", null, r.grouped ? "群聊" : "单聊", " · 未读 ", r.unread || 0)))) : /* @__PURE__ */ React.createElement("p", null, "连接团队后可查看同事会话和未读消息。"), /* @__PURE__ */ React.createElement("div", { className: "bt-board-tools" }, /* @__PURE__ */ React.createElement("button", { onClick: () => show() }, data ? "打开团队通讯" : "连接团队"), data && /* @__PURE__ */ React.createElement("button", { onClick: () => show({ side: "person" }) }, "发起单聊"), data && /* @__PURE__ */ React.createElement("button", { onClick: () => show({ side: "group" }) }, "创建群聊"))), /* @__PURE__ */ React.createElement("section", { className: "bt-board-box" }, /* @__PURE__ */ React.createElement("strong", null, "我的 Chief"), /* @__PURE__ */ React.createElement("p", null, "本地 Bot 和群聊可独立使用。团队代答只使用你已批准的公开问答。"), data && /* @__PURE__ */ React.createElement("div", { className: "bt-board-tools" }, /* @__PURE__ */ React.createElement("button", { onClick: () => show({ side: "chief" }) }, "Chief 接待设置"), /* @__PURE__ */ React.createElement("button", { onClick: () => show({ side: "studio" }) }, "创建自己的数字分身-初始化"))));
+    }
+    return { TeamDashboard, inject: ["slots", "layout", "connection", "sessions", "remote", "remote.workspaceFiles"], apply(context) {
       ctx = context;
       ctx.effect(() => {
         const style = document.createElement("style");

@@ -333,7 +333,37 @@ window.__ModuleLoader__.load({id,factory(require){
     return <div className="cc cc-stack"><h2>团队通讯</h2><p>{data?data.name+' · '+data.me:'连接内网 ChiefChat 服务，收发同事消息。'}</p>
       <button className="cc-primary" onClick={()=>{close?.();show({side:data?'chief':''})}}>{data?'Chief 接待设置':'连接团队'}</button></div>
   }
-  return {inject:['slots','layout','connection','sessions','remote','remote.workspaceFiles'],apply(context){
+  // The composed client contributes this tab without exposing local Bot data to the team service.
+  function TeamDashboard(){
+    const {data,offline}=useChat()
+    const rooms=data?.rooms??[]
+    const groups=rooms.filter(r=>r.grouped)
+    const unread=rooms.reduce((sum,r)=>sum+(r.unread||0),0)
+    return <div className="bt-board-grid">
+      <section className="bt-board-box">
+        <div className="bt-board-line"><strong>团队通讯</strong><span>{!data?'未连接':offline?'连接中断':'已连接'}</span></div>
+        {data?<><div className="bt-board-rule"><span>同事单聊 {rooms.length-groups.length}　同事群聊 {groups.length}</span><b>未读 {unread}</b></div>
+          {rooms.map(r=><div className="bt-board-rule" key={r.id}>
+            <button className="bt-board-more" onClick={()=>show({room:r.id})}>{title(data,r)}</button>
+            <span>{r.grouped?'群聊':'单聊'} · 未读 {r.unread||0}</span>
+          </div>)}</>:<p>连接团队后可查看同事会话和未读消息。</p>}
+        <div className="bt-board-tools">
+          <button onClick={()=>show()}>{data?'打开团队通讯':'连接团队'}</button>
+          {data&&<button onClick={()=>show({side:'person'})}>发起单聊</button>}
+          {data&&<button onClick={()=>show({side:'group'})}>创建群聊</button>}
+        </div>
+      </section>
+      <section className="bt-board-box">
+        <strong>我的 Chief</strong>
+        <p>本地 Bot 和群聊可独立使用。团队代答只使用你已批准的公开问答。</p>
+        {data&&<div className="bt-board-tools">
+          <button onClick={()=>show({side:'chief'})}>Chief 接待设置</button>
+          <button onClick={()=>show({side:'studio'})}>创建自己的数字分身-初始化</button>
+        </div>}
+      </section>
+    </div>
+  }
+  return {TeamDashboard,inject:['slots','layout','connection','sessions','remote','remote.workspaceFiles'],apply(context){
     ctx=context
     ctx.effect(()=>{
       const style=document.createElement('style')

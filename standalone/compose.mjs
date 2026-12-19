@@ -20,7 +20,7 @@ window.__ModuleLoader__.load({
     return {
       inject: [...new Set([...personal.inject, ...messages.inject])],
       async apply(ctx) {
-        await personal.apply(ctx)
+        await personal.apply(ctx, {dashboard:{title:'ChiefChat', label:'团队通讯', extra:messages.TeamDashboard}})
         return messages.apply(ctx)
       }
     }
