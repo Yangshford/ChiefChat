@@ -1,5 +1,6 @@
 import {fileUI} from './message-files.jsx'
 import {initializeUI} from './studio.jsx'
+import {reviewUI} from './weekly.jsx'
 import studioCss from './studio.css'
 import {service,endpoint} from './service.js'
 import css from './style.css'
@@ -32,13 +33,15 @@ window.__ModuleLoader__.load({id,factory(require){
   function Tool({name,i,onClick}){return <button className="cc-icon" type="button" aria-label={name} title={name} onClick={onClick}><Icon i={i}/></button>}
   function Avatar({text,group}){return <span className={'cc-avatar'+(group?' cc-team':'')}>{group?<Icon i="group"/>:Array.from(text)[0]}</span>}
   const Studio=initializeUI(React,Icon,Tool)
+  const Weekly=reviewUI(React,Studio)
   const identity=db=>JSON.stringify([store.origin(),db.me])
-  function Setup({db}){
-    const rpc=async(method,params,signal)=>{
-      const result=await ctx.get('connection').rpc.call('/chiefchat-local',method,{...params,account:identity(db)},signal||AbortSignal.timeout(70000))
+  const localRpc=(account,target)=>async(method,params,signal)=>{
+      const result=await ctx.get('connection').rpc.call(target?'/chiefchat-bot':'/chiefchat-local',method,{...params,account,target},signal?AbortSignal.any([signal,AbortSignal.timeout(180000)]):AbortSignal.timeout(70000))
       if(!result.ok)throw Error(result.error.message||'本机组件不可用，请重新启用插件。')
       return result.value
-    }
+  }
+  function Setup({db}){
+    const rpc=localRpc(identity(db))
     return <Studio sessions={ctx.get('sessions')} rpc={rpc} exit={()=>set({side:''})}/>
   }
   function Sidebar(){
@@ -341,7 +344,7 @@ window.__ModuleLoader__.load({id,factory(require){
   }
   // The composed client contributes this tab without exposing local Bot data to the team service.
   function TeamDashboard(){
-    const {data,offline}=useChat()
+    const {data,offline,weeklyVersion}=useChat()
     const rooms=data?.rooms??[]
     const groups=rooms.filter(r=>r.grouped)
     const unread=rooms.reduce((sum,r)=>sum+(r.unread||0),0)
@@ -366,7 +369,9 @@ window.__ModuleLoader__.load({id,factory(require){
           <button onClick={()=>show({side:'chief'})}>Chief 接待设置</button>
           <button onClick={()=>show({side:'studio'})}>创建自己的数字分身-初始化</button>
         </div>}
+        {!data&&<small>连接团队后可导入 Markdown 初始化分身。本地 Bot 的每周回顾可直接使用。</small>}
       </section>
+      <Weekly key={data?identity(data):'local'} account={data?identity(data):null} localRpc={localRpc} sessions={ctx.get('sessions')} revision={weeklyVersion}/>
     </div>
   }
   return {TeamDashboard,inject:['slots','layout','connection','sessions','remote','remote.workspaceFiles'],apply(context){
@@ -376,7 +381,40 @@ window.__ModuleLoader__.load({id,factory(require){
       style.textContent=css+'\n'+studioCss;document.head.append(style)
       const add=(name,component,extra)=>ctx.slots.inject(name,()=>ctx.slots.register({name,id,registrant:id,...extra},component))
       const off=[add('main',Panel,{key:panel,priority:0}),add('sidebar.session.action',Layer,{}),add('settings.section',Options,{label:()=> '团队通讯',order:57})]
+      const localChecks=new AbortController()
+      const checkBots=async()=>{
+        try{
+          const updated=await localRpc(null,'all')('weeklyDueLocal',{},localChecks.signal)
+          if(updated&&!localChecks.signal.aborted)set({weeklyVersion:Date.now()})
+        }catch{ /* The Bot service may still be starting. */ }
+      }
+      checkBots()
+      const botTimer=setInterval(checkBots,3600000)
+      let account,controller,timer
+      const watch=()=>{
+        const db=store.get().data
+        const next=db?identity(db):null
+        if(next===account)return
+        controller?.abort()
+        clearInterval(timer)
+        account=next
+        if(!account)return
+        controller=new AbortController()
+        const {signal}=controller
+        const check=async()=>{
+          try{
+            const updated=await localRpc(next)('weeklyDue',{},signal)
+            if(updated&&!signal.aborted)set({weeklyVersion:Date.now()})
+          }catch{ /* Retry on the next hourly check while signed in. */ }
+        }
+        check()
+        timer=setInterval(check,3600000)
+      }
+      const unsubscribe=store.subscribe(watch)
+      watch()
       return ()=>{
+        unsubscribe();controller?.abort();clearInterval(timer)
+        localChecks.abort();clearInterval(botTimer)
         if(ctx.layout.panelInfo.getSnapshot().activePanelId===panel)ctx.layout.selectPanel(null)
         for(const fn of off)fn()
         style.remove();store.logout()

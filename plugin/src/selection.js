@@ -1,3 +1,12 @@
+export async function markdownDraft(file){
+  if(!/\.(md|markdown)$/i.test(file.name)||file.size>128*1024)throw Error('请选择不超过 128 KiB 的 .md 或 .markdown 文件')
+  let text
+  try{text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer()).trim()}
+  catch{throw Error('请使用 UTF-8 编码的 Markdown 文件')}
+  if(!text||text.includes('\0'))throw Error('文件为空或包含二进制内容')
+  return text
+}
+
 export function counts(rows,selected){
   let total=0,on=0
   for(const row of rows)if(!row.private){total++;if(selected.has(row.id))on++}

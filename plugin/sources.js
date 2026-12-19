@@ -14,7 +14,11 @@ const rows=buf=>buf.toString('utf8').split('\n').flatMap(line=>{
 const body=v=>typeof v==='string'?v:Array.isArray(v)?v.filter(p=>['input_text','text'].includes(p?.type)&&!p.synthetic)
   .map(p=>p.text??p.data?.text).filter(s=>typeof s==='string').join('\n'):''
 const valid=s=>s && !/^(?:<environment_context>|<permissions instructions>|<turn_aborted>|<system-reminder>|# AGENTS\.md instructions|<local-command-|<command-name>|<task-notification>)/i.test(s)
-export function statements(kind,events) {
+function eventTime(value){
+  if(typeof value==='number')return value<1e11?value*1000:value
+  return typeof value==='string'?Date.parse(value):NaN
+}
+export function statements(kind,events,period) {
   const out=[]
   const codex=kind==='Codex'&&events.some(e=>e.type==='event_msg'&&e.payload?.type==='user_message')
   for(const e of events){
@@ -30,6 +34,11 @@ export function statements(kind,events) {
       text=body(e.message.content)
     }
     if(typeof text!=='string')continue
+    if(period){
+      const time=eventTime(e.time??e.timestamp??e.message?.timestamp??e.payload?.timestamp)
+      if(!Number.isFinite(time)){period.undated++;continue}
+      if(time<period.start||time>=period.end)continue
+    }
     text=text.trim()
     if(!valid(text)||/-----BEGIN [\w ]*PRIVATE KEY-----|(?:api[_ -]?key|password|secret|token|密码|令牌)\s*[:=]|Bearer\s+\S+|sk-[a-z0-9_-]{16,}/i.test(text))continue
     out.push(text.slice(0,1800))
@@ -109,11 +118,13 @@ async function external(kind,path,signal){
         if(!first||first.isSidechain||first.source?.subagent){skipped++;continue}
         const base=basename(file,'.jsonl')
         const source=clean(first.sessionId||first.id)||base
-        const workspace=clean(first.cwd||head.find(x=>x.cwd)?.cwd) || (kind==='OpenClaw'?basename(resolve(dir,'..')):basename(dir))
+        const cwd=first.cwd||head.find(x=>x.cwd)?.cwd
+        const workspace=clean(cwd) || (kind==='OpenClaw'?basename(resolve(dir,'..')):basename(dir))
         const title=clean(codexNames.get(source)||first.title||head.find(x=>x.customTitle)?.customTitle||head.find(x=>x.type==='session_info')?.name)
         const mark=[stat.dev,stat.ino,stat.mtimeMs,stat.size].join('/')
         list.push({source,workspace,title:title||'会话 · '+source.slice(-10),time:Math.round(stat.mtimeMs),
-          async read(){
+          scopePath:typeof cwd==='string'?cwd:null,
+          async read(period){
             const {f,stat:s}=await safeOpen(root,file)
             try {
               if(mark!==[s.dev,s.ino,s.mtimeMs,s.size].join('/'))throw Error('会话已更新，请刷新后重新选择')
@@ -121,7 +132,7 @@ async function external(kind,path,signal){
               const data=await f.readFile()
               const after=await f.stat()
               if(after.mtimeMs!==s.mtimeMs||after.size!==s.size)throw Error('读取期间会话已更新')
-              return statements(kind,rows(data))
+              return statements(kind,rows(data),period)
             } finally {await f.close()}
           }
         })
@@ -131,30 +142,32 @@ async function external(kind,path,signal){
   await walk(root,kind==='Codex'?3:kind==='OpenClaw'?2:1)
   return {list,skipped}
 }
-async function dsh(ctx){
+async function dsh(ctx,owned){
   const db=ctx.get('sessionPersistence')
   const live=ctx.get('sessions')
-  const workspaces=ctx.get('workspaceRegistry')?.list?.()||[]
-  const parents=new Map(workspaces.flatMap(w=>w.sessionIds.map(id=>[id,w.path])))
+  const workspaces=await ctx.get('workspaceRegistry')?.list?.()||[]
+  const parents=new Map((workspaces.items??workspaces).flatMap(w=>(w.sessionIds??[]).map(id=>[id,w.path])))
   const entries=await db.list()
-  return {skipped:0,list:entries.filter(e=>!e.header.parentSession&&e.header.origin!=='subagent').map(({header:h,revision})=>({
+  return {skipped:0,list:entries.filter(e=>owned?owned(e.header.id):!e.header.parentSession&&e.header.origin!=='subagent').map(({header:h,revision})=>({
     source:h.id,workspace:parents.get(h.id)||h.cwd||'未分配工作区',title:clean(h.title)||'会话 · '+h.id.slice(-10),
     time:Number(h.updatedAt||h.createdAt)||0,
-    async read(){
+    scopePath:parents.get(h.id)||h.cwd,
+    async read(period){
       const info=await db.stat(h.id)
       if(!info || JSON.stringify(revision)!==JSON.stringify(info.revision))throw Error('会话已更新，请刷新后重新选择')
       const current=live?.get(h.id)
-      if(current)return statements('DSH',current.snapshotEvents())
+      if(current)return statements('DSH',current.snapshotEvents(),period)
       const handle=await db.open(h.id,'read')
-      try{return statements('DSH',(await handle.read()).events)}
+      try{return statements('DSH',(await handle.read()).events,period)}
       finally{await handle.close()}
     }
   }))}
 }
-export async function catalog(ctx,kind,signal,env=process.env,home=homedir()){
+export async function catalog(ctx,kind,signal,env=process.env,home=homedir(),owned){
   if(!kinds.includes(kind))throw Error('未知来源')
-  const result=kind==='DSH'?await dsh(ctx):await external(kind,roots(home,env)[kind],signal)
+  const result=kind==='DSH'?await dsh(ctx,owned):await external(kind,roots(home,env)[kind],signal)
   return {...result,list:result.list.sort((a,b)=>b.time-a.time).map(item=>({
-    ...item,kind,id:digest(JSON.stringify([kind,item.source]))
+    ...item,kind,id:digest(JSON.stringify([kind,item.source])),
+    workspaceKey:item.scopePath?digest(JSON.stringify([kind,item.scopePath])):null
   }))}
 }

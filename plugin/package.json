@@ -1,6 +1,6 @@
 {
   "name": "@yangyuchen/chiefchat",
-  "version": "0.3.0-alpha.5",
+  "version": "0.3.0-alpha.6",
   "type": "module",
   "description": "ChiefChat · 本地 Bot、群聊与团队通讯",
   "keywords": [
@@ -11,7 +11,7 @@
     ".": "./index.js",
     "./client": "./client.js",
     "./package.json": "./package.json",
-    "./bot": "./native/plugin.js",
+    "./bot": "./bot.js",
     "./web-search": "./native/web-search.js",
     "./web-fetch": "./native/web-fetch.js"
   },
@@ -82,6 +82,9 @@
     "index.js",
     "sources.js",
     "studio.js",
+    "weekly.js",
+    "bot.js",
+    "bot-rules.js",
     "native",
     "cordis.patch.yml",
     "README.md",

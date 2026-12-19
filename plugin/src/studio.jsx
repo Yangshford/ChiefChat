@@ -1,4 +1,4 @@
-import {change,counts,groups,match,combine} from './selection.js'
+import {change,counts,groups,match,combine,markdownDraft} from './selection.js'
 
 export function initializeUI(React,Icon,Tool){
   const {useEffect,useRef,useState}=React
@@ -38,7 +38,9 @@ export function initializeUI(React,Icon,Tool){
       {open&&rows.length>limit&&<button onClick={()=>more(limit+50)}>再显示 50 条 · 剩余 {rows.length-limit}</button>}
     </div>
   }
-  return function Studio({rpc,exit,sessions}){
+  return function Studio({rpc,exit,sessions,weekly}){
+    const [future,includeFuture]=useState(!!weekly?.folders)
+    const file=useRef(null)
     const [stage,step]=useState('intro'),[profile,update]=useState(null)
     const [all,setAll]=useState([]),[kind,focus]=useState('全部'),[sources,setSources]=useState([])
     const [query,search]=useState(''),[view,filter]=useState('all'),[selected,choose]=useState(new Set())
@@ -55,7 +57,8 @@ export function initializeUI(React,Icon,Tool){
       finally{if(abort.current===run){abort.current=null;doing(false)}}
     }
     useEffect(()=>{
-      job(async()=>update(await call('profile')))
+      if(weekly)scan()
+      else job(async()=>update(await call('profile')))
       return ()=>{abort.current?.abort();if(key.current)rpc('close',{key:key.current}).catch(()=>{})}
     },[])
     const rows=all.filter(r=>kind==='全部'||r.kind===kind)
@@ -88,14 +91,15 @@ export function initializeUI(React,Icon,Tool){
       }))
       const items=results.flat()
       setAll(items)
+      if(weekly)choose(new Set(items.filter(r=>r.selected&&!r.private).map(r=>r.id)))
     })
     const privacy=row=>job(async()=>{
-      if(!row.private&&row.included&&!window.confirm('标为私人会清除这台主机上所有引用此会话的 Chief 档案，之后可重新生成。继续吗？'))return
+      if(!row.private&&row.included&&!window.confirm('标为私人会清除这台主机上所有引用此会话的 Chief 档案和回顾规则。继续吗？'))return
       peek(null)
       const result=await call('privacy',{id:row.id,locked:!row.private})
       setAll(prev=>prev.map(r=>r.id===row.id?{...r,private:!r.private,included:false}:r))
       pick([row],false)
-      if(result.invalidated){update(await call('profile'));fail('已清除引用这段私人会话的本机档案。')}
+      if(result.invalidated){if(!weekly)update(await call('profile'));fail('已清除引用这段私人会话的本机档案。')}
     })
     const preview=r=>job(async()=>peek({row:r,text:(await call('preview',{id:r.id})).text}))
     const generate=()=>job(async signal=>{
@@ -119,30 +123,51 @@ export function initializeUI(React,Icon,Tool){
     })
     const back=()=>{abort.current?.abort();doing(false);step('choose');edit('');record([]);fail('')}
     const save=()=>job(async()=>{await call('save',{text:summary});key.current='';update(await call('profile'));step('saved')})
-    const forget=()=>job(async()=>{if(window.confirm('清除本机的 Chief 档案？私人排除名单会保留。')){await call('forget');update(await call('profile'))}})
+    const saveScope=()=>job(async()=>{
+      if(!n&&!window.confirm('清空回顾范围并关闭自动回顾？尚未处理的建议会清除，已保留的规则不变。'))return
+      await call('weeklyScope',{ids:chosen.map(r=>r.id),future,auto:weekly.auto})
+      exit()
+    })
+    const importFile=f=>job(async()=>{const text=await markdownDraft(f);edit(text);step('markdown')})
+    const saveFile=()=>job(async()=>{
+      if(profile.text&&!window.confirm('替换当前初始化档案？已保留的每周规则不受影响。'))return
+      await call('importMarkdown',{text:summary,updated:profile.updated})
+      update(await call('profile'));edit('');step('saved')
+    })
+    const forget=()=>job(async()=>{if(window.confirm('清除当前账号的分身档案、私下起草规则与回顾范围？本地 Bot 规则和私人排除名单会保留。')){await call('forget');update(await call('profile'))}})
     const intro=stage==='intro'||stage==='saved'
     const tabs=[['all','全部'],['picked','已选'],['private','私人']]
     const ok=report.filter(x=>!x.reason).length
     const countLabel=n+' 段会话 · '+groups(chosen).length+' 个工作区'
-    const exitSafe=()=>{if(stage==='run'||stage==='review'){if(!window.confirm('退出会丢弃尚未保存的草稿，是否继续？'))return}exit()}
+    const exitSafe=()=>{if(['run','review','markdown'].includes(stage)){if(!window.confirm('退出会丢弃尚未保存的草稿，是否继续？'))return}exit()}
     return <div className="cc cs" onKeyDown={e=>{e.stopPropagation();if(e.key==='Escape'){if(sample)peek(null);else exitSafe()}}}>
-      <header className="cc-row cs-head"><Icon i="shield"/><b className="cc-space">创建自己的数字分身-初始化</b>
-        <div className="cc-row cs-steps">{['选择会话','生成草稿','确认档案'].map((s,i)=><span key={s} className={i===(stage==='review'||stage==='saved'?2:stage==='run'?1:0)?'cs-active':''}>{i+1}　{s}</span>)}</div>
+      <header className="cc-row cs-head"><Icon i="shield"/><b className="cc-space">{weekly?'每周回顾 · '+(weekly.name||'我的分身')+' · 会话范围':'创建自己的数字分身-初始化'}</b>
+        {!weekly&&stage!=='markdown'&&<div className="cc-row cs-steps">{['选择会话','生成草稿','确认档案'].map((s,i)=><span key={s} className={i===(stage==='review'||stage==='saved'?2:stage==='run'?1:0)?'cs-active':''}>{i+1}　{s}</span>)}</div>}
         <Tool name="关闭初始化" i="close" onClick={exitSafe}/></header>
       {error&&<div className="cc-error" role="alert">{error}</div>}
-      {intro&&<div className="cs-intro">
+      {intro&&!weekly&&<div className="cs-intro">
         <span className="cc-logo"><Icon i="shield"/></span>
         <h2>{profile?.text?(stage==='saved'?'Chief 档案已保存':'我的本机档案'):'让 Chief 了解你的工作'}</h2>
-        {profile?.text?<><p>{new Date(profile.updated).toLocaleDateString('zh-CN')} · 来自 {profile.count} 段会话 · 仅用于私下起草</p>
+        {profile?.text?<><p>{new Date(profile.updated).toLocaleDateString('zh-CN')} · {profile.imported?'Markdown 导入':'来自 '+profile.count+' 段会话'} · 仅用于私下起草</p>
           <div className="cs-result">{profile.text}</div></>:<p>选择想让 Chief 学习的工作对话，提炼你的职责、协作习惯和表达偏好。</p>}
         <div className="cs-tips">
           <b>由你决定从哪些会话学习</b><p>点击扫描后，读取 DSH 主机上的会话目录，以及 Codex、Claude Code、OpenClaw、OMP 的索引和日志开头（可能含对话片段）。只有你选定的会话才会用于生成档案。</p>
           <b>私人会话始终跳过</b><p>标记保存在本机。其他会话默认不勾选，批量选择不会覆盖私人标记。</p>
           <b>档案仅供本人使用</b><p>记录与档案不上传团队服务器。保存前可修改，不会更改公开问答或自动代答权限。</p>
         </div>
-        <div className="cc-row"><button className="cc-primary" disabled={busy||!profile} onClick={scan}>{profile?.text?'重新选择会话':'扫描本机会话'}</button>
+        <input hidden ref={file} type="file" aria-label="选择 Markdown 文件" accept=".md,.markdown" onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)importFile(f)}}/>
+        <div className="cc-row cs-actions"><button className="cc-primary" disabled={busy||!profile} onClick={scan}>{profile?.text?'重新选择会话':'扫描本机会话'}</button>
+          <button className="cc-outline" disabled={busy||!profile} onClick={()=>file.current.click()}>导入 Markdown</button>
           <button onClick={exitSafe}>{profile?.text?'完成':'稍后设置'}</button>
           {profile?.text&&<button className="cs-remove" onClick={forget}>清除档案</button>}</div>
+      </div>}
+      {stage==='markdown'&&<div className="cs-intro">
+        <h2>核对初始化提示词</h2>
+        <p>请删除敏感信息和不需要的指令。仅作为本人私下起草的背景，不执行文件里的命令。</p>
+        <textarea rows={13} aria-label="初始化提示词" value={summary} onChange={e=>edit(e.target.value)}/>
+        <small>{summary.length} / 4000 字{summary.length>4000?' · 请精简后保存，原文未截断':''}</small>
+        <div className="cc-row"><button onClick={()=>{edit('');step('intro')}}>取消</button>
+          <button className="cc-primary" disabled={busy||!summary.trim()||summary.length>4000} onClick={saveFile}>{profile?.text?'确认替换本机档案':'确认保存到本机'}</button></div>
       </div>}
       {stage==='choose'&&<>
         <div className="cs-bar cc-row"><div className="cc-space"><h2>选择让分身学习的会话</h2><p>按来源或工作区批量选择，也可以逐条勾选。</p></div>
@@ -178,10 +203,13 @@ export function initializeUI(React,Icon,Tool){
           </div>
         </div>
         <footer className="cs-foot cc-row">
-          <div className="cc-space"><b>已选 {countLabel}</b><small>{mode==='model'?'仅发送给 DSH 主机的本地模型':'本机摘录自述和偏好，不调用模型'} · 每段最多 6,000 字</small></div>
+          <div className="cc-space"><b>已选 {countLabel}</b>{weekly?<small>仅分析本人发言。移出范围后，相关待确认建议会清除。</small>:<small>{mode==='model'?'仅发送给 DSH 主机的本地模型':'本机摘录自述和偏好，不调用模型'} · 每段最多 6,000 字</small>}</div>
           <button disabled={!n} onClick={()=>choose(new Set())}>清空选择</button>
+          {weekly?<><label className="cc-row"><input type="checkbox" checked={future} onChange={e=>includeFuture(e.target.checked)}/>{weekly.individual?'全选后纳入该 Bot 后续单聊和独立任务':'纳入全选工作区的新会话'}</label>
+            <button className="cc-primary" disabled={busy||(!n&&!weekly.count&&!weekly.folders)} onClick={saveScope}>保存回顾范围</button></>:<>
           <select value={mode} aria-label="档案生成方式" onChange={e=>method(e.target.value)}><option value="notes">本机摘录</option><option value="model" disabled={!profile?.model}>{profile?.model?'本地模型':'模型未配置'}</option></select>
           <button className="cc-primary" disabled={busy||!n} onClick={generate}>生成档案草稿</button>
+          </>}
         </footer>
       </>}
       {stage==='run'&&<div className="cs-intro"><h2>正在本机整理</h2><p>{progress} / {n} 段会话</p>
