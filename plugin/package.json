@@ -1,8 +1,8 @@
 {
   "name": "@yangyuchen/chiefchat",
-  "version": "0.2.4",
+  "version": "0.3.0-alpha.4",
   "type": "module",
-  "description": "ChiefChat · 内网同事单聊、群聊、附件与受限接待",
+  "description": "ChiefChat · 本地 Bot、群聊与团队通讯",
   "keywords": [
     "dsh-plugin"
   ],
@@ -10,16 +10,11 @@
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./bot": "./native/plugin.js",
+    "./web-search": "./native/web-search.js",
+    "./web-fetch": "./native/web-fetch.js"
   },
-  "files": [
-    "index.js",
-    "client.js",
-    "cordis.patch.yml",
-    "README.md",
-    "sources.js",
-    "studio.js"
-  ],
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -27,5 +22,70 @@
     "client": {
       "platform": "web"
     }
-  }
+  },
+  "dependencies": {
+    "@dagrejs/dagre": "3.1.4",
+    "@jitl/quickjs-ng-wasmfile-release-sync": "0.32.0",
+    "@modelcontextprotocol/client": "2.4.0",
+    "acorn": "8.19.0",
+    "imapflow": "2.9.1",
+    "jpeg-js": "0.4.4",
+    "jsonrepair": "3.15.0",
+    "mailparser": "3.12.4",
+    "nodemailer": "10.2.1",
+    "playwright-core": "1.64.1",
+    "pngjs": "7.0.0",
+    "quickjs-emscripten-core": "0.32.0",
+    "saxes": "6.0.0",
+    "semver": "^7.8.6",
+    "undici": "8.11.2",
+    "ws": "8.18.3"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "*",
+    "@deepseek-ai/dsh-fs-patch": "*",
+    "@deepseek-ai/dsh-llm": ">=0.2.2-rc.5",
+    "@deepseek-ai/dsh-ptc-runtime": "*",
+    "@deepseek-ai/dsh-sandbox": "*",
+    "@deepseek-ai/dsh-sandbox-policy": "*",
+    "@deepseek-ai/dsh-scope": "*",
+    "@deepseek-ai/dsh-tool-executor-native": "*",
+    "@deepseek-ai/dsh-tool-executor-ptc": "*",
+    "@deepseek-ai/dsh-tools": ">=0.2.2-rc.5",
+    "@deepseek-ai/dsh-typert-protocol": ">=0.2.2-rc.5",
+    "@deepseek-ai/dsh-web": "*",
+    "@deepseek-ai/schemastery": "*"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-fs-patch": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-ptc-runtime": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-tool-executor-native": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-tool-executor-ptc": {
+      "optional": true
+    },
+    "@deepseek-ai/schemastery": {
+      "optional": true
+    }
+  },
+  "chiefchat": {
+    "nativeVersion": "0.5.8",
+    "teamVersion": "0.2.5"
+  },
+  "files": [
+    "client.js",
+    "index.js",
+    "sources.js",
+    "studio.js",
+    "native",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ]
 }

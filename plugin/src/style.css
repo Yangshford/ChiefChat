@@ -16,7 +16,7 @@
 .cc .cc-muted,.cc p,.cc small,.cc-meta{color:var(--muted)}
 .cc small{font-size:12px;display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:100%}
 .cc-stack{display:flex;flex-direction:column;gap:15px}
-.cc-side{flex:none;order:-1;margin:6px 4px;max-height:min(36vh,360px);overflow-y:auto;scrollbar-width:thin;padding:4px 0;border-block:1px solid var(--line)}
+.cc-side{flex:none;order:-1;margin:6px 4px;max-height:min(36vh,360px);overflow-y:auto;scrollbar-width:thin;padding:4px 0;border-bottom:1px solid var(--line)}
 .cc-side button{padding:5px 7px;line-height:1.45}
 .cc-side .cc-muted{font-size:12px}
 .cc-side .cc-contact{width:100%;justify-content:flex-start}

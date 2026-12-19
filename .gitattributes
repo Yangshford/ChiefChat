@@ -1,0 +1,2 @@
+plugin/native/** linguist-vendored
+plugin/client.js linguist-generated

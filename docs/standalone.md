@@ -1,8 +1,8 @@
 # ChiefChat 单插件开发版
 
-当前团队日常使用请安装 [DS Bot Native 0.5.7](https://github.com/Yangshford/DS-Bot-Native/releases/tag/v0.5.7)。本分支用于验证将来的单包升级路径。
+本试用分支从 0.3.0-alpha.4 起统一[源码安装](../README.md#从源码安装)和打包入口。两种方式均只安装 ChiefChat。此前的 0.3.0-alpha.1 至 alpha.3 一体化离线包已内置 Bot，但同期的 plugin 源码目录只有通讯功能。
 
-本地 Bots 和群聊直接使用当前 DSH 配置的 bot 数据目录，不要求登录团队服务。团队通讯在同一个侧栏中，仍须使用服务器地址和接入码。两个功能共享插件安装包，分身档案保持独立。未将本地 Bot 记忆、会话或工具权限开放给同事。历史资料只通过本人选择的初始化流程使用，公开代答仍以本人批准的问答为限。
+本地 Bots 和群聊直接使用当前 DSH 配置的 bot 数据目录，不要求登录团队服务。从「设置 → 团队通讯 → 连接团队」或「ChiefChat 看板 → 团队通讯 → 连接团队」登录。首次同步成功后才在侧栏展示同事单聊和群聊，短暂断网时保留，退出后隐藏。两个功能共享插件安装包，分身档案保持独立。未将本地 Bot 记忆、会话或工具权限开放给同事。历史资料只通过本人选择的初始化流程使用，公开代答仍以本人批准的问答为限。
 
 ## 团队看板
 
@@ -21,17 +21,18 @@
 
 ## 开发构建
 
-在 Linux 上用 Node.js 24、npm 和 GNU tar。先运行 npm ci，再运行以下命令，参数为 Native 0.5.8 离线包。版本、源码提交和 SHA-256 固定在 standalone/native.json。先在 [Native 看板源码](https://github.com/Yangshford/DS-Bot-Native/tree/d9e98e62ef47ae0d3e312f443186cc66b61502af) 根目录执行 `node scripts/pack-dsh-offline.mjs dist`，使用 Node 24.22.3、npm 11.9.0 和 pnpm 11.29.1。只有构建者需要该输入，试用者只装 dist 里的一个 ChiefChat 包。
+使用 Linux、Node.js 24、npm 和 GNU tar。在 ChiefChat 仓库根目录运行以下命令，安装 dist 下的 ChiefChat tgz。
 
 ```sh
-npm run pack:standalone -- /path/to/yangyuchen-ds-bot-native-0.5.8.tgz
+npm ci
+npm run pack
 ```
 
-原 npm run pack 继续生成团队通讯插件 0.2.4，供原有部署使用。开发包不覆盖原有发布渠道。
+构建和测试均使用已提交的 `plugin/native/` 运行时。该目录来自 `standalone/native.json` 锁定的 Native 归档，去除了 node_modules。原始许可和声明随包保留。客户端由 `build.mjs` 组合，只向 DSH 注册一次。默认打包在临时目录中按 plugin/package-lock.json 安装运行依赖，不修改用户链接的目录中的依赖。已有匹配的 Native 归档时也可以运行 `npm run pack:standalone -- /path/to/yangyuchen-ds-bot-native-0.5.8.tgz` 复用其中的依赖，构建时核验 SHA-256。两种方式均生成一体化插件。
 
 ## 已验证范围
 
-- 在 WSL Ubuntu 的 DSH NEXT 2.0.29-next 桌面端和官方 DSH Web 0.3.0-rc.3 中，通过插件管理器只安装 ChiefChat 开发包。不登录团队服务即可打开本地 Chief，查看工作区图片、切换会话和重试缺图。
+- 在 WSL Ubuntu 的 DSH NEXT 2.0.29-next 桌面端和官方 DSH Web 0.3.0-rc.3 中，分别使用独立配置，通过插件管理器只安装 ChiefChat 的 plugin 源码目录。不登录团队服务即可打开本地 Chief，查看工作区图片、切换会话和重试缺图。
 - 在 DSH Web 中先使用 Native 0.5.7 生成一段带图片的测试会话。停用 Native 后启用开发包，确认 Chief 标识不变，之前的图片仍能加载。再用本地服务上的两个测试账号收发消息并切回原 Chief。测试未使用公司数据。
 - 尚未验证企业环境、大规模历史数据迁移、定时任务跨版本恢复或两个引擎同时启用。此开发包不用于生产部署。公开问答保持原有限制，不会把同事的请求转交给拥有本机工具权限的 Bot。
 

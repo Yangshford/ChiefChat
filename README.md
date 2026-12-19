@@ -1,16 +1,27 @@
-> 看板试用版 0.3.0-alpha.2 的[界面与构建说明](docs/standalone.md#团队看板)。本地 Bot 和团队通讯共用一个安装包。
+# ChiefChat · 本地 Bot 与团队通讯
 
-# ChiefChat · 团队通讯
+**看板试用版 0.3.0-alpha.4 只需启用 ChiefChat。** 源码目录和离线包都包含 DS Bot Native 0.5.8。旧版 0.2.x 只有团队通讯。切换前备份数据并停用旧 Bot 插件，重启 DSH。不要同时启用两套引擎。
 
-> 此开发分支正在验证[单插件替代 Native](docs/standalone.md)。当前日常使用请只安装 [DS Bot Native 0.5.7](https://github.com/Yangshford/DS-Bot-Native/releases/tag/v0.5.7)。下面是 ChiefChat 0.2.4 原有通讯版的用法。
+## 从源码安装
 
-一个独立的 DSH 插件和自托管消息服务。每位同事只有一个联系人，消息标注「本人」或「Chief 代答」。单聊与群聊分列，点击右上角 × 回到 DSH 原会话。无需安装 DS Bot，不修改其配置或私人 Bot 权限。
+使用 Node.js 24 与 npm。首次安装可执行以下命令。
 
-**插件 0.2.4 · 消息服务 0.1.0** · [下载离线插件](https://github.com/Yangshford/ChiefChat/releases/download/v0.2.4/yangyuchen-chiefchat-0.2.4.tgz) · [创建自己的数字分身-初始化](docs/initialization.md) · [部署与备份](docs/deploy.md) · [接口与权限](docs/protocol.md)
+```sh
+git clone -b feat/team-dashboard https://github.com/Yangshford/ChiefChat.git
+cd ChiefChat/plugin
+npm ci --ignore-scripts
+pwd
+```
+
+在 DSH 的「插件 → 添加插件 → 安装第三方插件」中填写上一步输出的 **plugin 绝对路径**。启用后可直接使用 Chief、Bot 群聊、看板、记忆与定时任务。「DS Bot」是保留的本地工作区名称。更新源码前退出 DSH，在此分支执行 `git pull --ff-only`，若依赖锁文件有变化则在 plugin 目录重新运行 `npm ci --ignore-scripts`。用 tgz 安装的副本需要另行更新。
+
+只使用本地功能时无需部署服务器。需要同事单聊、群聊和分身接待时，从「设置 → 团队通讯 → 连接团队」或「ChiefChat 看板 → 团队通讯」登录。未登录时侧栏不显示团队通讯。
+
+[看板、离线包和迁移](docs/standalone.md) · [创建自己的数字分身-初始化](docs/initialization.md) · [部署与备份](docs/deploy.md) · [接口与权限](docs/protocol.md)
 
 ![两个测试账号之间传输图片和文件](docs/transfer.png)
 
-## 先跑通两台电脑
+## 可选的团队通讯服务
 
 准备一台能运行 Docker Compose v2 的 Linux 服务器、一条内网域名和客户端信任的 HTTPS 证书。拿到源码后在仓库根目录执行以下命令。
 
@@ -26,8 +37,8 @@ docker compose exec api node server/admin.mjs add 1002 林澈
 没有反向代理时，将内部 CA 签发的证书链和私钥分别放在 `deploy/tls/fullchain.pem` 和 `deploy/tls/privkey.pem`，改用 `docker compose --profile tls up -d --build --wait`。部署细节、离线迁移和账号管理见[部署手册](docs/deploy.md)。
 
 1. 每次添加账号只显示一次个人接入码。通过私密渠道分别交给本人。接入码等同于登录凭据，不能共享、截图或提交仓库。
-2. 在每台运行 DSH 的电脑上下载 `yangyuchen-chiefchat-0.2.4.tgz`，打开「插件 → 添加插件 → 安装第三方插件」，填本地绝对路径并启用。不需要解压、安装 Node 依赖或访问 RabbitMQ。
-3. 在工作区上方点「团队通讯」，填写同一 HTTPS 服务根地址与各自的接入码。也可从「设置 → 团队通讯」打开。只记住服务地址，刷新、退出或关闭后需再次登录。若同时安装 DS Bot Native 0.5.1，请收起它的「同事聊天 · 试用」，那里的演示数据不与本系统同步。
+2. 每台电脑按上文安装 ChiefChat 一次。使用离线包时，在「安装第三方插件」中填写 tgz 的本地绝对路径。
+3. 打开「设置 → 团队通讯」，填写同一 HTTPS 服务根地址与各自的接入码。只记住服务地址，刷新、退出或关闭后需再次登录。
 4. 发起单聊，按工号选择另一人。发送文字、粘贴截图、拖入文件或点回形针。每条最多带一个 12 MiB 以内的文件。点击消息中的附件名即可预览，下载按钮保留原文件。附件请自行查毒。
 5. 增加第三个账号即可建群。群成员在本版固定，创建前请核对。离线期间消息和附件保存在服务器，重新登录自动显示。Enter 发送，Shift+Enter 换行。
 

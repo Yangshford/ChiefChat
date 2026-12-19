@@ -74,20 +74,26 @@ window.__ModuleLoader__.load({id,factory(require){
         <span className="cc-space">{title(data,r)}</span>{r.unread>0&&<span className="cc-count">{r.unread}</span>}</button>)}
     </details>
   }
+  // A saved endpoint is not a login. Leave the workspace column alone until
+  // the first successful sync, including while credentials are being checked.
+  const hasTeam=()=>store.get().data!==null
   function Layer({wide,children}){
+    const signedIn=useSyncExternalStore(store.subscribe,hasTeam)
+    const visible=wide&&signedIn
     const anchor=useRef(null)
     const [column,setColumn]=useState(null)
     useLayoutEffect(()=>{
+      if(!visible)return
       const box=anchor.current?.closest('[data-slot="sidebar"]')||anchor.current?.closest('[data-slot="sidebar.session.action"]')?.parentElement?.parentElement
-      if(!wide||!box)return
+      if(!box)return
       const locate=()=>box.querySelector('[data-slot="sidebar.workspaces"]')?.parentElement
       let node=locate()
       setColumn(node)
       const obs=new MutationObserver(()=>{if(node&&box.contains(node))return;node=locate();setColumn(node)})
       obs.observe(box,{childList:true,subtree:true})
       return ()=>obs.disconnect()
-    },[wide])
-    return <><span ref={anchor} style={{display:'contents'}}>{children}</span>{wide&&column&&createPortal(<><Sidebar/><TeamIndex/></>,column)}</>
+    },[visible])
+    return <><span ref={anchor} style={{display:'contents'}}>{children}</span>{visible&&column&&createPortal(<><Sidebar/><TeamIndex/></>,column)}</>
   }
   function Login(){
     const {connecting}=useChat()
