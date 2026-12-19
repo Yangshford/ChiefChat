@@ -2,6 +2,31 @@
 
 **看板试用版 0.3.0-alpha.4 只需启用 ChiefChat。** 源码目录和离线包都包含 DS Bot Native 0.5.8。旧版 0.2.x 只有团队通讯。切换前备份数据并停用旧 Bot 插件，重启 DSH。不要同时启用两套引擎。
 
+## 团队看板
+
+从 DSH 左侧打开「ChiefChat 看板」，可以查看 Bot 运行状态、近 7 天用量和即将执行的任务。点击成员卡片上的「进入会话」，就能直接找对应的 Bot 或群聊。
+
+![团队看板演示环境，Chief、周报助手、代码审查、交付跟踪和一个 Bot 群聊同屏展示](docs/team-dashboard.png)
+
+<details>
+<summary>查看更多截图 · 本地模式、Linux 桌面端和看板设置</summary>
+
+**DSH 网页端 · 深色模式**（0.3.0-alpha.4）
+
+未登录团队通讯时，侧栏只显示本地看板、Bot 和群聊入口。
+
+![未登录团队通讯时的 Chief 看板和工作区](docs/dashboard-web.png)
+
+**Agents Anywhere Linux 桌面端 · 浅色模式**（0.3.0-alpha.3）
+
+![浅色看板显示 Chief 的模型、权限、工作文件夹和定时任务](docs/dashboard-desktop.png)
+
+**看板设置**（0.3.0-alpha.4）
+
+![Bot 默认配置与记忆、模型分配、连接器、侧栏和性能设置](docs/dashboard-settings.png)
+
+</details>
+
 ## 从源码安装
 
 使用 Node.js 24 与 npm。首次安装可执行以下命令。
